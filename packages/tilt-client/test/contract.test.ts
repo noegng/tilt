@@ -1,6 +1,6 @@
 // The TypeScript client must reproduce the Rust contract byte for byte.
 import { readFileSync } from "node:fs";
-import { type Address, type TransactionSigner, address } from "@solana/kit";
+import { type Instruction, type TransactionSigner, address } from "@solana/kit";
 import { describe, expect, test } from "vitest";
 import {
   type PhoenixEnv,
@@ -39,14 +39,13 @@ const sol = fixture.markets.find((m: { symbol: string }) => m.symbol === "SOL");
 const market = { orderbook: address(sol.orderbook), spline: address(sol.spline) };
 const { SOL, BTC } = contract.assetIds;
 
-type Ix = { programAddress: Address; accounts: readonly { address: Address; role: number }[]; data: Uint8Array };
-function expectSame(name: string, ix: Ix) {
+function expectSame(name: string, ix: Instruction) {
   const want = contract.instructions.find((i: { name: string }) => i.name === name);
   expect(ix.programAddress).toBe(want.programId);
   expect(
-    ix.accounts.map((m) => ({ pubkey: m.address, isSigner: m.role >= 2, isWritable: m.role % 2 === 1 })),
+    (ix.accounts ?? []).map((m) => ({ pubkey: m.address, isSigner: m.role >= 2, isWritable: m.role % 2 === 1 })),
   ).toEqual(want.accounts);
-  expect(Buffer.from(ix.data).toString("base64")).toBe(want.dataBase64);
+  expect(Buffer.from(ix.data ?? new Uint8Array()).toString("base64")).toBe(want.dataBase64);
 }
 
 /** Read back the order args the Rust test encoded, to re-encode them in TS. */
