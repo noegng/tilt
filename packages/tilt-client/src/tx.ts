@@ -66,5 +66,5 @@ export async function sendTx(
     }
     await sleep(400);
   }
-  return { signature, ok: false, landed: false, logs: ["Pas de confirmation après 60 s"] };
+  return { signature, ok: false, landed: false, logs: ["No confirmation after 60 s"] };
 }

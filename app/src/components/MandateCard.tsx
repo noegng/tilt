@@ -35,39 +35,39 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card">
       <div className="card-head">
-        <h2>Mon mandat</h2>
-        <span className={`state ${locked ? "bad" : "good"}`}>{locked ? "Verrouillé" : "Ouvert"}</span>
+        <h2>My mandate</h2>
+        <span className={`state ${locked ? "bad" : "good"}`}>{locked ? "Locked" : "Open"}</span>
       </div>
 
       {locked ? (
         <div className="banner bad">
-          Perte du jour {pctBps(s.dayLossBps)} ≥ {pctBps(m.active.maxDailyLossBps)}. Nouvelle prise de risque refusée jusqu'à{" "}
-          <strong>{clock(reopen)}</strong> ({countdown(reopen - tilt.now)}). Fermer et retirer restent possibles.
+          Today's loss {pctBps(s.dayLossBps)} ≥ {pctBps(m.active.maxDailyLossBps)}. New risk refused until{" "}
+          <strong>{clock(reopen)}</strong> ({countdown(reopen - tilt.now)}). Closing and withdrawing are still allowed.
         </div>
       ) : null}
 
-      <Gauge label="Levier" value={s.leverageX100} max={m.active.maxLeverageX100} fmt={lev} />
-      <Gauge label="Perte du jour" value={s.dayLossBps} max={m.active.maxDailyLossBps} fmt={pctBps} />
+      <Gauge label="Leverage" value={s.leverageX100} max={m.active.maxLeverageX100} fmt={lev} />
+      <Gauge label="Today's loss" value={s.dayLossBps} max={m.active.maxDailyLossBps} fmt={pctBps} />
 
       <dl className="facts">
-        <dt>Marchés</dt>
+        <dt>Markets</dt>
         <dd>{names(m.active.markets)}</dd>
-        <dt>Assouplir prend</dt>
+        <dt>Loosening takes</dt>
         <dd>{duration(m.active.loosenDelaySecs)}</dd>
-        <dt>Compte Phoenix</dt>
+        <dt>Phoenix account</dt>
         <dd>
           <a href={addr(tilt.accts!.t.traderAccount)} target="_blank" rel="noreferrer">
             {short(tilt.accts!.t.traderAccount)}
           </a>{" "}
-          · propriétaire : programme Tilt
+          · owner: the Tilt program
         </dd>
       </dl>
-      <p className="fine">Ni toi, ni nous : seul le programme peut trader ce compte, et il n'a pas de clé admin.</p>
+      <p className="fine">Not you, not us: only the program can trade this account, and it has no admin key.</p>
 
       {pending ? (
         <div className="banner warn">
-          Assouplissement en attente : levier {lev(m.pending.maxLeverageX100)}, perte {pctBps(m.pending.maxDailyLossBps)}, marchés{" "}
-          {names(m.pending.markets)} — effectif à <strong>{clock(m.pendingEffectiveAt)}</strong> ({countdown(m.pendingEffectiveAt - tilt.now)}).
+          Pending loosening: leverage {lev(m.pending.maxLeverageX100)}, loss {pctBps(m.pending.maxDailyLossBps)}, markets{" "}
+          {names(m.pending.markets)}, effective at <strong>{clock(m.pendingEffectiveAt)}</strong> ({countdown(m.pendingEffectiveAt - tilt.now)}).
         </div>
       ) : null}
 
@@ -75,7 +75,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
         <EditLimits tilt={tilt} current={m.active} onDone={() => setEditing(false)} />
       ) : (
         <button className="ghost" onClick={() => setEditing(true)}>
-          Modifier mes limites
+          Edit my limits
         </button>
       )}
     </section>
@@ -102,13 +102,13 @@ function EditLimits({ tilt, current, onDone }: { tilt: Tilt; current: Limits; on
     <div className="edit">
       <label className="field">
         <span>
-          Levier maximum <strong>{levX}x</strong>
+          Max leverage <strong>{levX}x</strong>
         </span>
         <input type="range" min={1} max={20} value={levX} onChange={(e) => setLevX(Number(e.target.value))} />
       </label>
       <label className="field">
         <span>
-          Perte maximale par jour <strong>{lossPct.toLocaleString("fr-FR")} %</strong>
+          Max loss per day <strong>{lossPct}%</strong>
         </span>
         <input type="range" min={1} max={10} step={0.5} value={lossPct} onChange={(e) => setLossPct(Number(e.target.value))} />
       </label>
@@ -126,15 +126,15 @@ function EditLimits({ tilt, current, onDone }: { tilt: Tilt; current: Limits; on
       </div>
       <p className={`note ${looser ? "warn-text" : ""}`}>
         {looser
-          ? `Ce changement assouplit ton mandat : la partie plus souple prendra effet dans ${duration(current.loosenDelaySecs)}.`
-          : "Ce changement resserre ton mandat : il s'applique tout de suite."}
+          ? `This loosens your mandate: the looser part takes effect in ${duration(current.loosenDelaySecs)}.`
+          : "This tightens your mandate: it applies at once."}
       </p>
       <div className="row">
         <button className="primary" disabled={tilt.busy === "limits" || markets.length === 0} onClick={submit}>
-          {tilt.busy === "limits" ? "Signature…" : "Signer"}
+          {tilt.busy === "limits" ? "Signing…" : "Sign"}
         </button>
         <button className="ghost" onClick={onDone}>
-          Annuler
+          Cancel
         </button>
       </div>
     </div>

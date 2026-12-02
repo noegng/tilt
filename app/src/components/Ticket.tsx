@@ -35,14 +35,14 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
 
   const warnings: string[] = [];
   if (increases && !allowed)
-    warnings.push(`${symbol} n'est pas dans ton mandat.`);
+    warnings.push(`${symbol} is not in your mandate.`);
   if (increases && locked)
     warnings.push(
-      `Perte du jour ${pctBps(s.dayLossBps)} ≥ ${pctBps(m.active.maxDailyLossBps)} : nouvelle prise de risque bloquée.`,
+      `Today's loss ${pctBps(s.dayLossBps)} ≥ ${pctBps(m.active.maxDailyLossBps)}: new risk is blocked.`,
     );
   if (increases && levAfter > m.active.maxLeverageX100)
     warnings.push(
-      `Levier après l'ordre ≈ ${lev(levAfter)} > ${lev(m.active.maxLeverageX100)} autorisé.`,
+      `Leverage after the order ≈ ${lev(levAfter)} > ${lev(m.active.maxLeverageX100)} allowed.`,
     );
 
   // Hawkeye + simulated Tilt transaction, refreshed when the order or the account changes.
@@ -78,9 +78,9 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
     <>
       <section className="card ticket">
         <div className="card-head">
-          <h2>Ordre au marché</h2>
+          <h2>Market order</h2>
           <span className="muted small">
-            passe par le programme Tilt, jamais en direct
+            goes through the Tilt program, never direct
           </span>
         </div>
         <div className="tabs">
@@ -93,7 +93,7 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
               {x.symbol}-PERP{" "}
               <span className="muted">{price(tilt.priceOf(x.symbol))}</span>
               {!m.active.markets.includes(x.assetId) ? (
-                <span className="tag">hors mandat</span>
+                <span className="tag">not in mandate</span>
               ) : null}
             </button>
           ))}
@@ -113,7 +113,7 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
           </button>
         </div>
         <div className="field">
-          <span>Taille (en multiple de ton équité)</span>
+          <span>Size (multiple of your equity)</span>
           <div className="chips">
             {MULTIPLES.map((x) => (
               <button
@@ -128,15 +128,15 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
         </div>
 
         <div className="before">
-          <h3>Avant de cliquer</h3>
+          <h3>Before you click</h3>
           <ul>
             <li>
-              Taille : <strong>{usd(notional, 0)}</strong> ≈{" "}
+              Size: <strong>{usd(notional, 0)}</strong> ≈{" "}
               {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol},
-              prix limite {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1 %)
+              limit price {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1%)
             </li>
             <li>
-              Levier après l'ordre :{" "}
+              Leverage after the order:{" "}
               <strong
                 className={
                   levAfter > m.active.maxLeverageX100 && increases ? "bad" : ""
@@ -144,61 +144,58 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
               >
                 {lev(levAfter)}
               </strong>{" "}
-              · ton mandat : {lev(m.active.maxLeverageX100)}
-              <LimitBar value={levAfter} max={m.active.maxLeverageX100} label="Levier après l'ordre" />
+              · your mandate: {lev(m.active.maxLeverageX100)}
+              <LimitBar value={levAfter} max={m.active.maxLeverageX100} label="Leverage after the order" />
             </li>
             <li>
-              Exécution (cotation Hawkeye sur le carnet) :{" "}
+              Execution (Hawkeye quote on the book):{" "}
               {q ? (
                 q.rejected ? (
                   <span className="warn-text">
-                    Phoenix ne remplirait pas cet ordre ({q.rejected})
+                    Phoenix would not fill this order ({q.rejected})
                   </span>
                 ) : (
                   <>
-                    prix moyen{" "}
+                    average price{" "}
                     <strong>
                       {q.avgPriceUsd ? price(q.avgPriceUsd) : "—"}
                     </strong>
-                    , glissement {q.slippageBps ?? "—"} pb, frais{" "}
+                    , slippage {q.slippageBps ?? "—"} bp, fee{" "}
                     {usd(q.feeUsd)}
                     {!q.fullyFilled ? (
                       <span className="warn-text">
                         {" "}
-                        · rempli à {qty(
+                        · fills only {qty(
                           q.filledBase,
                           market.baseLotDecimals,
                         )}{" "}
-                        {symbol} seulement
+                        {symbol}
                       </span>
                     ) : null}
                   </>
                 )
               ) : (
-                <span className="muted">frais ≈ {usd(fee)}…</span>
+                <span className="muted">fee ≈ {usd(fee)}…</span>
               )}
             </li>
             {cfg.flightBuilder ? (
               <li>
-                Frais Tilt : {cfg.flightBuilder.feeBps} pb ≈ {usd((notional * cfg.flightBuilder.feeBps) / 10_000)}, prélevés par Phoenix Flight
+                Tilt fee: {cfg.flightBuilder.feeBps} bp ≈ {usd((notional * cfg.flightBuilder.feeBps) / 10_000)}, charged by Phoenix Flight
               </li>
             ) : null}
             <li>
-              Funding {symbol} :{" "}
+              Funding {symbol}:{" "}
               {f ? (
-                `${pctSigned(f.currentPct)} maintenant, ${pctSigned(f.projected1hPct)} projeté sur 1 h`
+                `${pctSigned(f.currentPct)} now, ${pctSigned(f.projected1hPct)} projected over 1 h`
               ) : (
                 <span className="muted">…</span>
               )}
             </li>
             {pos?.liquidationUsd ? (
               <li>
-                Ta position {symbol} est liquidée à{" "}
+                Your {symbol} position is liquidated at{" "}
                 <strong>{price(pos.liquidationUsd)}</strong> (
-                {(((pos.liquidationUsd - p) / p) * 100)
-                  .toFixed(1)
-                  .replace(".", ",")}{" "}
-                % du prix)
+                {(((pos.liquidationUsd - p) / p) * 100).toFixed(1)}% from the price)
               </li>
             ) : null}
           </ul>
@@ -209,15 +206,15 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
               {v ? (
                 v.ok ? (
                   <>
-                    <strong>Le programme Tilt accepterait.</strong> Levier après
-                    l'ordre {lev(v.levX100)}
+                    <strong>The Tilt program would accept.</strong> Leverage after
+                    the order {lev(v.levX100)}
                     {v.liquidationUsd ? (
                       <>
                         {" "}
-                        · liquidation officielle (Hawkeye) à{" "}
+                        · official liquidation (Hawkeye) at{" "}
                         <strong>{price(v.liquidationUsd)}</strong> (
-                        {pctSigned(((v.liquidationUsd - p) / p) * 100, 1)} du
-                        prix)
+                        {pctSigned(((v.liquidationUsd - p) / p) * 100, 1)} from
+                        the price)
                       </>
                     ) : null}
                     .
@@ -225,19 +222,19 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
                 ) : (
                   <>
                     <strong>
-                      Le programme Tilt refuserait : {v.why.title}.
+                      The Tilt program would refuse: {v.why.title}.
                     </strong>{" "}
                     {v.why.detail}
                   </>
                 )
               ) : (
                 <span className="muted">
-                  Simulation de la transaction Tilt…
+                  Simulating the Tilt transaction…
                 </span>
               )}
             </div>
             <div className="fine">
-              Transaction réelle simulée sur le réseau, rien n'est envoyé.
+              The real transaction, simulated on the network; nothing is sent.
             </div>
           </div>
           {warnings.length && !v ? (
@@ -246,15 +243,15 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
                 <div key={w}>{w}</div>
               ))}
               <div className="small">
-                Tu peux l'envoyer pour le constater : le refus sera inscrit
+                You can send it to see for yourself: the refusal is recorded
                 on-chain.
               </div>
             </div>
           ) : null}
           {v && !v.ok ? (
             <div className="fine">
-              Tu peux l'envoyer quand même pour le constater : le refus sera
-              inscrit on-chain.
+              You can still send it to see for yourself: the refusal is
+              recorded on-chain.
             </div>
           ) : null}
         </div>
@@ -264,7 +261,7 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
           disabled={!!tilt.busy || !p || equity <= 0}
           onClick={() => tilt.actions.order(symbol, side, notional, label)}
         >
-          {busy ? "Envoi…" : label}
+          {busy ? "Sending…" : label}
         </button>
       </section>
       <LiqMap

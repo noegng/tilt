@@ -132,16 +132,16 @@ describe("Tilt contract (Rust ↔ TS)", () => {
     expect(Buffer.from(m.owner)).toEqual(Buffer.from(Buffer.from(contract.mandateAccount.dataBase64, "base64").subarray(11, 43)));
   });
 
-  test("logs parse and explain in French", () => {
+  test("logs parse and explain in English", () => {
     const ok = parseTiltEvents([contract.logs.ok])[0];
     expect(ok.kind).toBe("OK");
     expect(Number(ok.fields.limit_lev_x100)).toBe(500);
     const e = explainFailure([contract.logs.refused]);
     expect(e.by).toBe("tilt");
     expect(e.code).toBe(6001);
-    expect(e.title).toMatch(/^Levier \d+,\dx > 5,0x autorisé$/);
+    expect(e.title).toMatch(/^Leverage \d+\.\dx > 5\.0x allowed$/);
     const loss = explainFailure(["Program log: TILT|v1|REFUSED|code=6002|loss_bps=310|limit_bps=300|reopen=1765238400"]);
-    expect(loss.title).toBe("Perte du jour 3,10 % ≥ 3,00 %");
+    expect(loss.title).toBe("Today's loss 3.10% ≥ 3.00%");
     expect(loss.detail).toContain("00:00 UTC");
     const phx = explainFailure(["Program log: MarginInsufficient: Insufficient margin"]);
     expect(phx.by).toBe("phoenix");

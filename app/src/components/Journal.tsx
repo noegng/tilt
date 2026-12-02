@@ -9,7 +9,7 @@ export function Journal({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card journal">
       <h2>Journal</h2>
-      {tilt.journal.length === 0 ? <p className="muted">Tes ordres, refus et réglages apparaîtront ici, avec la transaction.</p> : null}
+      {tilt.journal.length === 0 ? <p className="muted">Your orders, refusals and settings will appear here, with their transaction.</p> : null}
       <ol>
         {tilt.journal.map((e) => (
           <li key={e.id} className={`entry ${e.kind}`}>
@@ -17,7 +17,7 @@ export function Journal({ tilt }: { tilt: Tilt }) {
             <div>
               <div className="entry-title">
                 {e.title}
-                {e.kind === "refused" && e.by ? <span className="tag">{e.by === "tilt" ? "refusé par le programme Tilt" : "refusé par Phoenix"}</span> : null}
+                {e.kind === "refused" && e.by ? <span className="tag">{e.by === "tilt" ? "refused by the Tilt program" : "refused by Phoenix"}</span> : null}
               </div>
               {e.detail ? <div className="entry-detail">{e.detail}</div> : null}
               <div className="entry-meta">
@@ -26,7 +26,7 @@ export function Journal({ tilt }: { tilt: Tilt }) {
                   <>
                     {" · "}
                     <a href={explorerTxUrl(e.signature, cfg.rpcUrl)} target="_blank" rel="noreferrer">
-                      voir la transaction
+                      view transaction
                     </a>
                   </>
                 ) : null}

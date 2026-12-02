@@ -1,5 +1,5 @@
 // Reading Tilt's structured log lines (`TILT|v1|KIND|key=value|...`) and turning
-// refusals (Tilt's or Phoenix's) into plain French.
+// refusals (Tilt's or Phoenix's) into plain English.
 
 export type TiltEvent = { kind: string; fields: Record<string, string> };
 
@@ -30,8 +30,8 @@ export const TILT_ERRORS: Record<number, string> = {
   6008: "InvalidOrderbook",
 };
 
-const pct = (bps: number) => `${(bps / 100).toFixed(2).replace(".", ",")} %`;
-const x = (x100: number) => `${(x100 / 100).toFixed(1).replace(".", ",")}x`;
+const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
+const x = (x100: number) => `${(x100 / 100).toFixed(1)}x`;
 
 function hhmmUtc(unix: number): string {
   const d = new Date(unix * 1000);
@@ -49,16 +49,16 @@ export type Explained = {
 /** Phoenix log lines look like "Program log: MarginInsufficient: Insufficient margin". */
 const PHOENIX_ERRORS: Record<string, { title: string; detail: string }> = {
   MarginInsufficient: {
-    title: "Phoenix refuse : marge insuffisante",
-    detail: "Cet ordre dépasse ce que Phoenix autorise avec ton collatéral.",
+    title: "Phoenix refused: insufficient margin",
+    detail: "This order is more than Phoenix allows with your collateral.",
   },
   WithdrawDepositCooldownActive: {
-    title: "Retrait trop tôt après un dépôt",
-    detail: "Phoenix bloque les retraits pendant 150 slots (environ 1 min) après un dépôt.",
+    title: "Too soon after a deposit",
+    detail: "Phoenix blocks collateral transfers for 150 slots (about 1 min) after a deposit.",
   },
   OracleMarkPriceUnavailable: {
-    title: "Prix de marché pas à jour",
-    detail: "Le prix d'oracle est périmé ; réessaie dans quelques secondes.",
+    title: "Market price is stale",
+    detail: "The oracle price is out of date; try again in a few seconds.",
   },
 };
 
@@ -72,8 +72,8 @@ export function explainFailure(logs: readonly string[], opts: ExplainOptions = {
   if (logs.some((l) => l.includes("Incorrect authority provided"))) {
     return {
       by: "phoenix",
-      title: "Phoenix refuse : ce compte n'est pas à ton wallet",
-      detail: "Ton compte Phoenix appartient au programme Tilt. Même en appelant Phoenix directement, ton wallet ne peut pas trader dessus.",
+      title: "Phoenix refused: this account is not your wallet's",
+      detail: "Your Phoenix account is owned by the Tilt program. Even calling Phoenix directly, your wallet cannot trade on it.",
     };
   }
   const refused = parseTiltEvents(logs).find((e) => e.kind === "REFUSED");
@@ -84,28 +84,28 @@ export function explainFailure(logs: readonly string[], opts: ExplainOptions = {
       return {
         by: "tilt",
         code,
-        title: `Perte du jour ${pct(Number(f.loss_bps))} ≥ ${pct(Number(f.limit_bps))}`,
-        detail: `Ton mandat bloque toute nouvelle prise de risque jusqu'à ${fmtTime(Number(f.reopen))}. Fermer reste possible.`,
+        title: `Today's loss ${pct(Number(f.loss_bps))} ≥ ${pct(Number(f.limit_bps))}`,
+        detail: `Your mandate blocks any new risk until ${fmtTime(Number(f.reopen))}. Closing is still allowed.`,
       };
     }
     if (code === 6001) {
       return {
         by: "tilt",
         code,
-        title: `Levier ${x(Number(f.lev_x100))} > ${x(Number(f.limit_lev_x100))} autorisé`,
-        detail: "Ordre refusé par le programme : rien n'a été exécuté.",
+        title: `Leverage ${x(Number(f.lev_x100))} > ${x(Number(f.limit_lev_x100))} allowed`,
+        detail: "Refused by the program: nothing was executed.",
       };
     }
     if (code === 6003) {
       return {
         by: "tilt",
         code,
-        title: "Ce marché n'est pas dans ton mandat",
-        detail: "Ajouter un marché est un assouplissement : il prend effet après ton délai.",
+        title: "This market is not in your mandate",
+        detail: "Adding a market loosens the mandate: it takes effect after your delay.",
       };
     }
     if (code === 6006) {
-      return { by: "tilt", code, title: "Retrait refusé", detail: "Les fonds ne peuvent aller que vers ton propre wallet." };
+      return { by: "tilt", code, title: "Withdrawal refused", detail: "Funds can only go to your own wallet." };
     }
   }
   for (const line of logs) {
@@ -117,5 +117,5 @@ export function explainFailure(logs: readonly string[], opts: ExplainOptions = {
     const code = Number.parseInt(custom[1], 16);
     if (TILT_ERRORS[code]) return { by: "tilt", code, title: TILT_ERRORS[code], detail: "" };
   }
-  return { by: "unknown", title: "Transaction refusée", detail: "Voir les logs de la transaction." };
+  return { by: "unknown", title: "Transaction refused", detail: "See the transaction logs." };
 }

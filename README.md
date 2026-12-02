@@ -10,12 +10,12 @@
 
 ## Try it in 2 minutes (judge path)
 
-1. Open https://tilt-umber.vercel.app/. A demo wallet is created in your browser with SOL for fees and 10 000 fake USDC.
-2. **Mon mandat**: keep 5x / 3 % per day, click *Signer mon mandat et déposer 1 000 USDC*. Your Phoenix account is created **owned by Tilt's PDA**.
-3. **Avant de cliquer**: pick SOL, Long, 3x. Before signing you see Hawkeye's quote on the real book, the funding rate, Tilt's 1 bp fee, and **the program's own verdict**, which comes from simulating the exact transaction, plus your **official liquidation price after the order**. Below is the **exact liquidation map**: every Phoenix trader account, read through Hawkeye.
+1. Open https://tilt-umber.vercel.app/. A demo wallet is created in your browser with SOL for fees and 10,000 fake USDC.
+2. **My mandate**: keep 5x / 3% per day, click *Sign my mandate and deposit 1,000 USDC*. Your Phoenix account is created **owned by Tilt's PDA**.
+3. **Before you click**: pick SOL, Long, 3x. Before signing you see Hawkeye's quote on the real book, the funding rate, Tilt's 1 bp fee, and **the program's own verdict**, which comes from simulating the exact transaction, plus your **official liquidation price after the order**. Below is the **exact liquidation map**: every Phoenix trader account, read through Hawkeye.
 4. Send it: accepted. Try 20x: refused by the program (`6001 LeverageAboveMandate`), and the refusal is on-chain.
-5. Use the demo price control to drop SOL. Once the day's loss passes 3 %, any new risk is refused (`6002 DailyLossLocked`), the 20x revenge trade included. Closing still works.
-6. *Contourner Tilt*: call Phoenix directly with your wallet. It is refused: only Tilt's PDA can trade that account.
+5. Use the demo price control to drop SOL. Once the day's loss passes 3%, any new risk is refused (`6002 DailyLossLocked`), the 20x revenge trade included. Closing still works.
+6. *Bypass Tilt*: call Phoenix directly with your wallet. It is refused: only Tilt's PDA can trade that account.
 
 The whole path is a script too: `API_URL=https://tilt.46-62-214-3.sslip.io/api node services/demonet/scripts/e2e.ts` (18 checks, all green on the public URL on 2026-12-02).
 

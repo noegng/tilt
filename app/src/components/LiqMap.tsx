@@ -44,15 +44,15 @@ export function LiqMap({
   if (err && !data)
     return (
       <section className="card">
-        <h2>Carte des liquidations · {symbol}</h2>
-        <p className="muted">Indisponible : {err}</p>
+        <h2>Liquidation map · {symbol}</h2>
+        <p className="muted">Unavailable: {err}</p>
       </section>
     );
   if (!data)
     return (
       <section className="card">
-        <h2>Carte des liquidations · {symbol}</h2>
-        <p className="muted">Lecture des comptes Phoenix…</p>
+        <h2>Liquidation map · {symbol}</h2>
+        <p className="muted">Reading Phoenix accounts…</p>
       </section>
     );
 
@@ -76,12 +76,12 @@ export function LiqMap({
   const lo = mark * (1 - RANGE_PCT / 100);
   const y = (usdPrice: number) => ((hi - usdPrice) / (hi - lo)) * H;
   const barW = (v: number) => (v / max) * (W - LEFT - 8);
-  const markers: Marker[] = [{ usd: mark, label: `prix ${price(mark)}` }];
-  if (mine) markers.push({ usd: mine, label: `ta liquidation ${price(mine)}` });
+  const markers: Marker[] = [{ usd: mark, label: `price ${price(mark)}` }];
+  if (mine) markers.push({ usd: mine, label: `your liquidation ${price(mine)}` });
   if (projected && (!mine || Math.abs(projected - mine) / mine > 0.002))
     markers.push({
       usd: projected,
-      label: `après l'ordre ${price(projected)}`,
+      label: `after the order ${price(projected)}`,
       dashed: true,
     });
 
@@ -103,40 +103,40 @@ export function LiqMap({
   return (
     <section className="card liqmap">
       <div className="card-head">
-        <h2>Carte des liquidations · {symbol}</h2>
+        <h2>Liquidation map · {symbol}</h2>
         <span className="muted small">
-          exacte : {data.traders} comptes Phoenix lus, liquidations par Hawkeye
+          exact: {data.traders} Phoenix accounts read, liquidations by Hawkeye
         </span>
       </div>
       {ref ? (
         <p className="note">
-          Ta liquidation{projected ? " après l'ordre" : ""} :{" "}
-          <strong>{price(ref)}</strong>. Entre le prix et ce niveau,{" "}
-          <strong>{usd(before, 0)}</strong> d'autres{" "}
-          {ref < mark ? "longs" : "shorts"} sont liquidés avant toi.
+          Your liquidation{projected ? " after the order" : ""}:{" "}
+          <strong>{price(ref)}</strong>. Between the price and that level,{" "}
+          <strong>{usd(before, 0)}</strong> of other{" "}
+          {ref < mark ? "longs" : "shorts"} get liquidated before you.
         </p>
       ) : (
         <p className="note">
-          Pas encore de position {symbol} : la carte montre où les autres
-          traders seraient liquidés.
+          No {symbol} position yet: the map shows where other traders
+          would be liquidated.
         </p>
       )}
       <div className="legend small">
         <span>
-          <i style={{ background: LONG }} /> longs liquidés (sous le prix)
+          <i style={{ background: LONG }} /> longs liquidated (below the price)
         </span>
         <span>
-          <i style={{ background: SHORT }} /> shorts liquidés (au-dessus)
+          <i style={{ background: SHORT }} /> shorts liquidated (above)
         </span>
         <span className="muted">
-          pas de {STEP_PCT} %, ±{RANGE_PCT} % autour du prix
+          {STEP_PCT}% steps, ±{RANGE_PCT}% around the price
         </span>
       </div>
       <div className="liq-plot">
         <svg
           viewBox={`0 0 ${W} ${H + 4}`}
           role="img"
-          aria-label={`Carte des liquidations ${symbol}`}
+          aria-label={`Liquidation map ${symbol}`}
           onMouseLeave={() => setHover(null)}
         >
           {buckets.map((b, i) =>
@@ -188,7 +188,7 @@ export function LiqMap({
                   strokeDasharray={
                     m.dashed
                       ? "4 3"
-                      : m.label.startsWith("prix")
+                      : m.label.startsWith("price")
                         ? undefined
                         : "1 0"
                   }
@@ -202,28 +202,28 @@ export function LiqMap({
         </svg>
         {hb ? (
           <div className="tip small">
-            {price(hb.fromUsd)} – {price(hb.toUsd)} :{" "}
-            {hb.longUsd ? `${usd(hb.longUsd, 0)} de longs` : ""}
+            {price(hb.fromUsd)} – {price(hb.toUsd)}:{" "}
+            {hb.longUsd ? `${usd(hb.longUsd, 0)} of longs` : ""}
             {hb.longUsd && hb.shortUsd ? " · " : ""}
-            {hb.shortUsd ? `${usd(hb.shortUsd, 0)} de shorts` : ""}
+            {hb.shortUsd ? `${usd(hb.shortUsd, 0)} of shorts` : ""}
             {!hb.longUsd && !hb.shortUsd
-              ? "aucune liquidation"
+              ? "no liquidation"
               : ` (${hb.traders} trader${hb.traders > 1 ? "s" : ""})`}
           </div>
         ) : (
           <div className="tip small muted">
-            Survole une barre pour le détail.
+            Hover a bar for details.
           </div>
         )}
       </div>
       <details className="small">
-        <summary>Voir les {others} positions (tableau)</summary>
+        <summary>View the {others} positions (table)</summary>
         <table className="table">
           <thead>
             <tr>
               <th>Trader</th>
-              <th>Sens</th>
-              <th>Valeur</th>
+              <th>Side</th>
+              <th>Value</th>
               <th>Liquidation</th>
             </tr>
           </thead>

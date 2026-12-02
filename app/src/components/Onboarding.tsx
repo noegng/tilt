@@ -22,35 +22,35 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
   return (
     <div className="onboarding">
       <section className="hero">
-        <p className="eyebrow">Mandat de risque pour les perps Phoenix, sur Solana</p>
+        <p className="eyebrow">A risk mandate for Phoenix perps, on Solana</p>
         <h1>
-          Tu fixes tes limites <em>à froid</em>
+          Set your limits <em>cold</em>
           <br />
-          Le programme les fait respecter à chaud
+          The program enforces them hot
         </h1>
         <p className="lede">
-          Après une perte, on monte le levier « pour se refaire ». Tilt met tes règles dans un programme Solana qui possède
-          ton compte Phoenix : un ordre hors de ton mandat est refusé on-chain, même si tu passes par un terminal. Fermer et
-          retirer restent toujours possibles.
+          After a loss, traders raise their leverage to win it back. Tilt puts your rules in a Solana program that owns your
+          Phoenix account: an order outside your mandate is refused on-chain, even from a terminal. Closing and withdrawing are
+          always allowed.
         </p>
       </section>
 
       <section className="card mandate-form">
-        <h2>Mon mandat</h2>
+        <h2>My mandate</h2>
         <label className="field">
           <span>
-            Levier maximum <strong>{levX}x</strong>
+            Max leverage <strong>{levX}x</strong>
           </span>
           <input type="range" min={1} max={20} step={1} value={levX} onChange={(e) => setLevX(Number(e.target.value))} />
         </label>
         <label className="field">
           <span>
-            Perte maximale par jour <strong>{lossPct.toLocaleString("fr-FR")} %</strong>
+            Max loss per day <strong>{lossPct}%</strong>
           </span>
           <input type="range" min={1} max={10} step={0.5} value={lossPct} onChange={(e) => setLossPct(Number(e.target.value))} />
         </label>
         <div className="field">
-          <span>Marchés autorisés</span>
+          <span>Allowed markets</span>
           <div className="chips">
             {cfg.markets.map((m) => (
               <button key={m.symbol} type="button" className={`chip ${markets.includes(m.symbol) ? "on" : ""}`} onClick={() => toggle(m.symbol)}>
@@ -60,17 +60,17 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
           </div>
         </div>
         <p className="note">
-          Assouplir une règle prendra effet après <strong>1 jour</strong>
-          {demoDay ? ` (${duration(cfg.daySecs)} sur ce réseau de démo, où un jour dure ${duration(cfg.daySecs)})` : ""}.
-          Resserrer s'applique tout de suite.
+          Loosening a rule takes effect after <strong>1 day</strong>
+          {demoDay ? ` (${duration(cfg.daySecs)} on this demo network, where a day lasts ${duration(cfg.daySecs)})` : ""}.
+          Tightening applies at once.
         </p>
         <button className="primary big" disabled={busy || markets.length === 0} onClick={submit}>
-          {busy ? "Signature et dépôt…" : `Signer mon mandat et déposer ${ONBOARD_DEPOSIT_USDC.toLocaleString("fr-FR")} USDC`}
+          {busy ? "Signing and depositing…" : `Sign my mandate and deposit ${ONBOARD_DEPOSIT_USDC.toLocaleString("en-US")} USDC`}
         </button>
         <p className="fine">
-          Une seule signature : crée ton mandat on-chain, convertit {ONBOARD_DEPOSIT_USDC.toLocaleString("fr-FR")} USDC factices en
-          collatéral Phoenix et les dépose sur ton compte Phoenix, qui appartient au programme Tilt. Wallet de démo intégré : la clé
-          reste dans ton navigateur.
+          One signature: creates your mandate on-chain, converts {ONBOARD_DEPOSIT_USDC.toLocaleString("en-US")} fake USDC into Phoenix
+          collateral and deposits it in your Phoenix account, which the Tilt program owns. Built-in demo wallet: the key stays in your
+          browser.
         </p>
       </section>
     </div>

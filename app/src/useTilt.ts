@@ -91,7 +91,7 @@ export function useTilt() {
         setAccts({ t, ownerUsdc });
         setJournal(JSON.parse(localStorage.getItem(journalKey(w.address)) ?? "[]"));
       } catch (e) {
-        setFatal(`Le réseau de démo ne répond pas (${String(e)}). Réessaie dans une minute.`);
+        setFatal(`The demo network is not responding (${String(e)}). Try again in a minute.`);
       }
     })();
   }, []);
@@ -160,7 +160,7 @@ export function useTilt() {
 
   const send = useCallback(
     (ixs: Instruction[], skipPreflight = false): Promise<TxResult> => {
-      if (!rpc || !wallet) throw new Error("pas prêt");
+      if (!rpc || !wallet) throw new Error("not ready");
       return sendTx(rpc, ixs, wallet, { skipPreflight });
     },
     [rpc, wallet],
@@ -191,7 +191,7 @@ export function useTilt() {
     run("onboard", async () => {
       if (!cfg || !wallet || !accts) return;
       const prep = await api.prepare(wallet.address);
-      log({ kind: "info", title: "Wallet de démo prêt", detail: "SOL pour les frais, 10 000 USDC factices, compte Phoenix du programme Tilt créé.", signature: prep.signature });
+      log({ kind: "info", title: "Demo wallet ready", detail: "SOL for fees, 10,000 fake USDC, Phoenix account owned by the Tilt program created.", signature: prep.signature });
       const amount = BigInt(ONBOARD_DEPOSIT_USDC) * USDC;
       const r = await send([
         setComputeUnitLimitIx(400_000),
@@ -200,7 +200,7 @@ export function useTilt() {
         depositIx(wallet, accts.t, cfg.env, amount),
       ]);
       const names = limits.markets.map((id) => cfg.markets.find((m) => m.assetId === id)?.symbol).join(", ");
-      report(r, "Mandat signé, 1 000 USDC déposés", `Levier max ${lev(limits.maxLeverageX100)}, perte max ${pctBps(limits.maxDailyLossBps)} par jour, marchés ${names}.`);
+      report(r, "Mandate signed, 1,000 USDC deposited", `Max leverage ${lev(limits.maxLeverageX100)}, max loss ${pctBps(limits.maxDailyLossBps)} per day, markets ${names}.`);
     });
 
   const order = (symbol: string, side: Side, notionalUsd: number, label: string) =>
@@ -208,9 +208,9 @@ export function useTilt() {
       if (!cfg || !wallet || !accts) return;
       const m = market(symbol);
       const p = priceOf(symbol);
-      if (!p) throw new Error("Prix indisponible, réessaie dans un instant");
+      if (!p) throw new Error("Price unavailable, try again in a moment");
       const lots = baseToLots(m, notionalUsd / p);
-      if (lots <= 0n) throw new Error("Taille trop petite");
+      if (lots <= 0n) throw new Error("Size too small");
       const worst = side === Side.Bid ? p * 1.01 : p * 0.99;
       if (!rpc) return;
       const routed = await routeOrder(rpc, wallet, accts.t, cfg.env, m, marketOrder(m, side, lots, worst), cfg.flightBuilder);
@@ -218,9 +218,9 @@ export function useTilt() {
       const ok = parseTiltEvents(r.logs).find((e) => e.kind === "OK");
       report(
         r,
-        `${label} : accepté`,
+        `${label}: accepted`,
         ok
-          ? `Levier après l'ordre ${lev(Number(ok.fields.lev_x100))} (max ${lev(Number(ok.fields.limit_lev_x100))}), perte du jour ${pctBps(Number(ok.fields.loss_bps))}. ${feeNote(routed)}`
+          ? `Leverage after the order ${lev(Number(ok.fields.lev_x100))} (max ${lev(Number(ok.fields.limit_lev_x100))}), today's loss ${pctBps(Number(ok.fields.loss_bps))}. ${feeNote(routed)}`
           : undefined,
       );
     });
@@ -235,16 +235,16 @@ export function useTilt() {
       if (!rpc) return;
       const routed = await routeOrder(rpc, wallet, accts.t, cfg.env, pos.market, marketOrder(pos.market, side, lots, worst, true), cfg.flightBuilder);
       const r = await send([setComputeUnitLimitIx(1_000_000), routed.ix], true);
-      report(r, `Position ${pos.market.symbol} fermée`, `Réduire le risque est toujours permis, même verrouillé. ${feeNote(routed)}`);
+      report(r, `${pos.market.symbol} position closed`, `Reducing risk is always allowed, even when locked. ${feeNote(routed)}`);
     });
 
   const withdrawAll = () =>
     run("withdraw", async () => {
       if (!cfg || !wallet || !accts || !snap) return;
       const atoms = BigInt(Math.floor(snap.withdrawableUsd * 1e6));
-      if (atoms <= 0n) throw new Error("Rien de retirable pour l'instant");
+      if (atoms <= 0n) throw new Error("Nothing to withdraw yet");
       const r = await send([setComputeUnitLimitIx(600_000), withdrawIx(wallet, accts.t, cfg.env, atoms)]);
-      report(r, `${usd(Number(atoms) / 1e6)} retirés vers ton wallet`, "Tilt ne bloque jamais ton argent, seulement ta prise de risque.");
+      report(r, `${usd(Number(atoms) / 1e6)} withdrawn to your wallet`, "Tilt never locks your money, only your risk-taking.");
     });
 
   const deposit = (usdAmount: number) =>
@@ -256,7 +256,7 @@ export function useTilt() {
         emberDepositIx(wallet, cfg, accts.ownerUsdc, accts.t.ownerToken, amount),
         depositIx(wallet, accts.t, cfg.env, amount),
       ]);
-      report(r, `${usd(usdAmount, 0)} déposés`, "Un dépôt ne compte pas comme un gain : la perte du jour est calculée hors dépôts et retraits.");
+      report(r, `${usd(usdAmount, 0)} deposited`, "A deposit does not count as a gain: today's loss excludes deposits and withdrawals.");
     });
 
   const updateLimits = (limits: Limits) =>
@@ -269,17 +269,17 @@ export function useTilt() {
       log({
         kind: "ok",
         signature: r.signature,
-        title: pending ? `Assouplissement programmé pour ${clock(m.pendingEffectiveAt)}` : "Limites resserrées : effectif tout de suite",
+        title: pending ? `Loosening scheduled for ${clock(m.pendingEffectiveAt)}` : "Limits tightened: effective now",
         detail: pending
-          ? `Ce qui resserre s'applique tout de suite ; ce qui assouplit attend ${Math.round((m.pendingEffectiveAt - Date.now() / 1000) / 60)} min. C'est le contrat d'Ulysse.`
-          : `Levier max ${lev(m.active.maxLeverageX100)}, perte max ${pctBps(m.active.maxDailyLossBps)}.`,
+          ? `Tightening applies now; loosening waits ${Math.round((m.pendingEffectiveAt - Date.now() / 1000) / 60)} min. Ulysses and the mast.`
+          : `Max leverage ${lev(m.active.maxLeverageX100)}, max loss ${pctBps(m.active.maxDailyLossBps)}.`,
       });
     });
 
   const movePrice = (symbol: string, pct: number) =>
     run(`price-${symbol}`, async () => {
       const r = await api.price(symbol, pct);
-      log({ kind: "info", title: `Prix ${symbol} ${pct > 0 ? "+" : ""}${pct} %`, detail: `Nouveau prix : ${usd(r.priceUsd)} (oracle et carnet du réseau de démo).` });
+      log({ kind: "info", title: `${symbol} price ${pct > 0 ? "+" : ""}${pct}%`, detail: `New price: ${usd(r.priceUsd)} (demo network oracle and book).` });
     });
 
   const bypass = (symbol: string, notionalUsd: number) =>
@@ -292,7 +292,7 @@ export function useTilt() {
         [setComputeUnitLimitIx(600_000), directPhoenixOrderIx(wallet, accts.t, cfg.env, m, marketOrder(m, Side.Bid, lots, p * 1.01))],
         true,
       );
-      report(r, "Ordre direct chez Phoenix accepté (inattendu !)");
+      report(r, "Direct Phoenix order accepted (unexpected)");
     });
 
   /** "Before you click": Hawkeye quote + funding, and the simulated Tilt transaction. Nothing is sent. */
@@ -343,7 +343,7 @@ export type Tilt = ReturnType<typeof useTilt>;
 
 /** Tilt's revenue, said in the journal: a 1 bp builder fee via Phoenix Flight. */
 function feeNote(r: { viaFlight: boolean; reason?: string }): string {
-  if (r.viaFlight) return "Frais Tilt : 1 pb, via Phoenix Flight.";
-  if (r.reason === "deposit-cooldown") return "Sans frais Tilt : juste après un dépôt, Phoenix bloque le prélèvement Flight (~150 slots).";
+  if (r.viaFlight) return "Tilt fee: 1 bp, via Phoenix Flight.";
+  if (r.reason === "deposit-cooldown") return "No Tilt fee: right after a deposit, Phoenix blocks the Flight fee transfer (~150 slots).";
   return "";
 }

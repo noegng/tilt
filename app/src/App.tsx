@@ -18,12 +18,12 @@ export function App() {
         <div className="brand">
           <span className="mark" aria-hidden="true" />
           <span className="name">Tilt</span>
-          <span className="tagline">tes limites, appliquées par le programme</span>
+          <span className="tagline">your limits, enforced by the program</span>
         </div>
         <div className="status">
           {health ? (
-            <span className={`dot ${health.seeded && keeperFresh ? "good" : "warn"}`} title="slot du réseau de démo">
-              réseau de démo · slot {health.slot}
+            <span className={`dot ${health.seeded && keeperFresh ? "good" : "warn"}`} title="demo network slot">
+              demo network · slot {health.slot}
             </span>
           ) : null}
           {wallet ? <span className="wallet">wallet {short(wallet.address)}</span> : null}
@@ -31,7 +31,7 @@ export function App() {
       </header>
 
       {tilt.fatal ? <div className="card banner bad">{tilt.fatal}</div> : null}
-      {!tilt.fatal && !tilt.loaded ? <div className="loading">Connexion au réseau de démo…</div> : null}
+      {!tilt.fatal && !tilt.loaded ? <div className="loading">Connecting to the demo network…</div> : null}
 
       {tilt.loaded && tilt.snap && !tilt.snap.mandate ? (
         <>
@@ -60,8 +60,8 @@ export function App() {
       ) : null}
 
       <footer className="foot muted small">
-        Tilt · hackathon Perps &amp; Prediction Markets (Solana Foundation) · réseau de démo avec USDC factices, aucun fonds réel ·
-        programme Pinocchio + CPI Phoenix (Rise) + Hawkeye
+        Tilt · Perps &amp; Prediction Markets hackathon (Solana Foundation) · demo network with fake USDC, no real funds ·
+        Pinocchio program + Phoenix CPI (Rise) + Hawkeye
       </footer>
     </div>
   );

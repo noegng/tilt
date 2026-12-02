@@ -8,43 +8,43 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card">
       <div className="card-head">
-        <h2>Compte</h2>
-        <span className="muted small">lu par Hawkeye, le moteur de risque de Phoenix</span>
+        <h2>Account</h2>
+        <span className="muted small">read by Hawkeye, Phoenix's risk engine</span>
       </div>
       <div className="kpis">
         <div>
-          <span className="muted">Équité</span>
+          <span className="muted">Equity</span>
           <strong className="num">{usd(s.equityUsd, Math.abs(s.equityUsd) >= 100 ? 0 : 2)}</strong>
         </div>
         <div>
-          <span className="muted">PnL latent</span>
+          <span className="muted">Unrealized PnL</span>
           <strong className={`num ${s.pnlUsd < 0 ? "bad" : s.pnlUsd > 0 ? "good" : ""}`}>{usd(s.pnlUsd, Math.abs(s.pnlUsd) >= 100 ? 0 : 2)}</strong>
         </div>
         <div>
-          <span className="muted">Exposition</span>
+          <span className="muted">Exposure</span>
           <strong className="num">{usd(s.notionalUsd, 0)}</strong>
         </div>
         <div>
-          <span className="muted">Levier</span>
+          <span className="muted">Leverage</span>
           <strong className="num">{lev(s.leverageX100)}</strong>
         </div>
       </div>
       <div className="wallet-line muted small">
-        Wallet : {usd(s.walletUsdc, 0)} USDC · {usd(s.walletPhoenix, 0)} en collatéral Phoenix · retirable maintenant :{" "}
+        Wallet: {usd(s.walletUsdc, 0)} USDC · {usd(s.walletPhoenix, 0)} in Phoenix collateral · withdrawable now:{" "}
         {usd(s.withdrawableUsd)}
       </div>
       <div className="row">
         <button className="ghost" disabled={!!tilt.busy || s.withdrawableUsd <= 0} onClick={tilt.actions.withdrawAll}>
-          {tilt.busy === "withdraw" ? "Retrait…" : "Retirer vers mon wallet"}
+          {tilt.busy === "withdraw" ? "Withdrawing…" : "Withdraw to my wallet"}
         </button>
       </div>
       <div className="row">
         <input className="num-input" type="number" min={10} step={50} value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
         <button className="ghost" disabled={!!tilt.busy || amount <= 0 || amount > s.walletUsdc} onClick={() => tilt.actions.deposit(amount)}>
-          {tilt.busy === "deposit" ? "Dépôt…" : "Déposer (USDC)"}
+          {tilt.busy === "deposit" ? "Depositing…" : "Deposit (USDC)"}
         </button>
       </div>
-      <p className="fine">Tilt ne bloque jamais ton argent, seulement ta prise de risque. Phoenix garde un dépôt ~150 slots avant de le laisser ressortir.</p>
+      <p className="fine">Tilt never locks your money, only your risk-taking. Phoenix holds a deposit for ~150 slots before it can leave.</p>
     </section>
   );
 }
@@ -55,7 +55,7 @@ export function Positions({ tilt }: { tilt: Tilt }) {
     return (
       <section className="card">
         <h2>Positions</h2>
-        <p className="muted">Aucune position ouverte.</p>
+        <p className="muted">No open position.</p>
       </section>
     );
   }
@@ -66,9 +66,9 @@ export function Positions({ tilt }: { tilt: Tilt }) {
       <table className="table">
         <thead>
           <tr>
-            <th>Marché</th>
-            <th>Taille</th>
-            <th>Entrée</th>
+            <th>Market</th>
+            <th>Size</th>
+            <th>Entry</th>
             <th>Mark</th>
             <th>PnL</th>
             <th>Liquidation</th>
@@ -88,7 +88,7 @@ export function Positions({ tilt }: { tilt: Tilt }) {
               <td className="num">{p.liquidationUsd ? price(p.liquidationUsd) : "—"}</td>
               <td>
                 <button className="small-btn" disabled={!!tilt.busy} onClick={() => tilt.actions.close(p)}>
-                  {tilt.busy === `close-${p.market.symbol}` ? "…" : "Fermer"}
+                  {tilt.busy === `close-${p.market.symbol}` ? "…" : "Close"}
                 </button>
               </td>
             </tr>

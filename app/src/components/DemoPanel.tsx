@@ -7,9 +7,9 @@ export function DemoPanel({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card demo">
       <div className="card-head">
-        <h2>Réseau de démo</h2>
+        <h2>Demo network</h2>
         <span className="muted small">
-          validateur Solana avec les vrais programmes Phoenix · 1 jour = {duration(cfg.daySecs)}
+          Solana validator with the real Phoenix programs · 1 day = {duration(cfg.daySecs)}
         </span>
       </div>
       <div className="demo-grid">
@@ -22,7 +22,7 @@ export function DemoPanel({ tilt }: { tilt: Tilt }) {
               {[-3, -1, 1, 3].map((pct) => (
                 <button key={pct} className={`small-btn ${pct < 0 ? "bad" : "good"}`} disabled={!!tilt.busy} onClick={() => tilt.actions.movePrice(m.symbol, pct)}>
                   {pct > 0 ? "+" : ""}
-                  {pct} %
+                  {pct}%
                 </button>
               ))}
             </div>
@@ -31,15 +31,15 @@ export function DemoPanel({ tilt }: { tilt: Tilt }) {
       </div>
       <div className="row">
         <button className="ghost" disabled={!!tilt.busy || equity <= 0} onClick={() => tilt.actions.bypass("SOL", 20 * equity)}>
-          {tilt.busy === "bypass" ? "Envoi…" : "Contourner Tilt : long SOL 20x en direct chez Phoenix"}
+          {tilt.busy === "bypass" ? "Sending…" : "Bypass Tilt: long SOL 20x directly on Phoenix"}
         </button>
         <button className="ghost" disabled={!!tilt.busy} onClick={tilt.actions.newWallet}>
-          Nouveau wallet de démo
+          New demo wallet
         </button>
       </div>
       <p className="fine">
-        Ces boutons n'existent que sur le réseau de démo : ils bougent l'oracle et le carnet, ou envoient l'ordre que Hugo « en tilt »
-        tenterait depuis un terminal, signé par son wallet, directement chez Phoenix.
+        These buttons exist only on the demo network: they move the oracle and the book, or send the order Hugo "on tilt" would try
+        from a terminal, signed by his wallet, straight to Phoenix.
       </p>
     </section>
   );
