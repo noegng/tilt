@@ -1,0 +1,270 @@
+// What keeps the demo network alive: seeding after a validator reset, the oracle
+// keeper, the tight maker ladder, price moves for the demo, and the onboarding faucet.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { AccountRole, type AccountMeta, type Address, type Instruction, type KeyPairSigner, address } from "@solana/kit";
+import {
+  SPL_TOKEN_PROGRAM_ID,
+  SYSTEM_PROGRAM_ID,
+  ATA_PROGRAM_ID,
+  type TiltAccounts,
+  Writer,
+  associatedTokenAddress,
+  priceToTicks,
+  setComputeUnitLimitIx,
+  tiltAccounts,
+} from "@tilt/client";
+import type { Chain, Sent } from "./chain.ts";
+import { ladder, makerLevelsData, nextOracleTimestamp, oracleUpdateData, splineUpdateData } from "./encode.ts";
+import { ENV, FIXTURE, INITIAL_PRICES, MARKETS, MINTS, type Keys, findInstruction, market, toInstruction } from "./fixture.ts";
+
+export const USDC = 1_000_000n;
+export const SOL = 1_000_000_000n;
+/** Each demo wallet gets topped up to this much fake USDC. */
+export const FAUCET_USDC = 10_000n * USDC;
+/** Price moves allowed by /price: per call, and in total around the fixture price. */
+export const MAX_MOVE_PCT = 10;
+export const PRICE_BAND = { min: 0.5, max: 1.5 };
+
+type State = { genesisHash: string; prices: Record<string, number>; lastOracleTs: string };
+
+export type Log = (msg: string, extra?: Record<string, unknown>) => void;
+
+export class Ops {
+  private queue: Promise<unknown> = Promise.resolve();
+  state: State = { genesisHash: "", prices: { ...INITIAL_PRICES }, lastOracleTs: "0" };
+  seeded = false;
+  lastKeeper: { at: number; ok: boolean; signature?: string; error?: string } | null = null;
+  private ticks = 0;
+
+  readonly chain: Chain;
+  readonly keys: Keys;
+  readonly statePath: string | null;
+  readonly log: Log;
+  constructor(chain: Chain, keys: Keys, statePath: string | null, log?: Log) {
+    this.chain = chain;
+    this.keys = keys;
+    this.statePath = statePath;
+    this.log = log ?? ((m, e) => console.log(JSON.stringify({ t: new Date().toISOString(), m, ...e })));
+  }
+
+  /** Run operations one at a time (oracle timestamps must increase; signers are shared). */
+  serial<T>(f: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(f, f);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private key(seed: string): KeyPairSigner {
+    const k = this.keys.bySeed.get(seed);
+    if (!k) throw new Error(`no key ${seed}`);
+    return k;
+  }
+
+  private save() {
+    if (this.statePath) writeFileSync(this.statePath, JSON.stringify(this.state, null, 2));
+  }
+
+  /** Load saved prices; forget them if the validator was reset (new genesis). */
+  async init(): Promise<void> {
+    const genesisHash = await this.chain.rpc.getGenesisHash().send();
+    if (this.statePath && existsSync(this.statePath)) {
+      try {
+        const saved = JSON.parse(readFileSync(this.statePath, "utf8")) as State;
+        if (saved.genesisHash === genesisHash) this.state = saved;
+      } catch {
+        /* corrupt state: start fresh */
+      }
+    }
+    if (this.state.genesisHash !== genesisHash) {
+      this.state = { genesisHash, prices: { ...INITIAL_PRICES }, lastOracleTs: "0" };
+      this.save();
+    }
+  }
+
+  async isSeeded(): Promise<boolean> {
+    const orderbookTrader = FIXTURE.actors.find((a) => a.name === "orderbookTrader")!;
+    const checks = [ENV.globalConfig, ...MARKETS.map((m) => m.spline), address(orderbookTrader.traderAccount)];
+    for (const a of checks) if (!(await this.chain.exists(a))) return false;
+    return true;
+  }
+
+  /** Replay the Phoenix fixture (best effort, one instruction per transaction), then quote. */
+  async seedIfNeeded(): Promise<void> {
+    if (await this.isSeeded()) {
+      this.seeded = true;
+      this.log("already seeded");
+      return;
+    }
+    const t0 = Date.now();
+    this.log("seeding: airdrops");
+    for (const s of FIXTURE.signers) {
+      if (s.initialLamports <= 0) continue;
+      const k = this.key(s.seed);
+      const want = BigInt(Math.min(s.initialLamports, 500_000 * 1e9));
+      if ((await this.chain.balance(k.address)) < want / 2n) await this.chain.airdrop(k.address, want);
+    }
+    for (const t of FIXTURE.setupTransactions) {
+      if (t.name === "orderbookPlaceLevels") continue; // replaced by our own ladder
+      const payerSeed = t.signerSeeds.includes("payer") ? "payer" : t.signerSeeds[0];
+      for (const fx of t.instructions) {
+        const r = await this.chain.send([toInstruction(fx, this.keys)], this.key(payerSeed));
+        if (!r.ok) this.log("seed step failed (continuing)", { step: `${t.name}/${fx.name}`, logs: r.logs.slice(-3) });
+      }
+      this.log("seed", { tx: t.name });
+    }
+    if (!(await this.isSeeded())) throw new Error("seeding did not produce the expected accounts");
+    this.seeded = true;
+    await this.refreshPrices();
+    for (const m of MARKETS) await this.requote(m.symbol);
+    this.log("seeded", { secs: Math.round((Date.now() - t0) / 1000) });
+  }
+
+  /** Oracle (mark + spot) for every market and every spline mid, at the current demo prices. */
+  async refreshPrices(): Promise<Sent> {
+    const ts = nextOracleTimestamp(BigInt(this.state.lastOracleTs), Date.now() / 1000);
+    const oracle = toInstruction(findInstruction("oracleSetPrices", "updateOraclePrices"), this.keys, {
+      data: oracleUpdateData(
+        ts,
+        MARKETS.map((m) => ({ symbol: m.symbol, priceUsd: this.state.prices[m.symbol] })),
+      ),
+    });
+    const splines = MARKETS.map((m) =>
+      toInstruction(findInstruction("splineUpdatePrices", `update${m.symbol}SplinePrice`), this.keys, {
+        data: splineUpdateData(priceToTicks(m, this.state.prices[m.symbol])),
+      }),
+    );
+    const r = await this.chain.send([oracle, ...splines], this.key("price-oracle"));
+    if (r.ok) {
+      this.state.lastOracleTs = ts.toString();
+      this.save();
+    } else {
+      this.log("price refresh failed", { logs: r.logs.slice(-4) });
+    }
+    return r;
+  }
+
+  /** Cancel the maker's orders on one market and post a tight ladder around the price. */
+  async requote(symbol: string): Promise<Sent> {
+    const m = market(symbol);
+    const cancel = toInstruction(findInstruction("orderbookCancelLevels", `cancel${symbol}MakerLevels`), this.keys);
+    const { bids, asks } = ladder(m, this.state.prices[symbol]);
+    const place = toInstruction(findInstruction("orderbookPlaceLevels", `place${symbol}MakerLevels`), this.keys, {
+      data: makerLevelsData(bids, asks),
+    });
+    const r = await this.chain.send([setComputeUnitLimitIx(1_000_000), cancel, place], this.key("orderbook-trader"));
+    if (!r.ok) this.log("requote failed", { symbol, logs: r.logs.slice(-4) });
+    return r;
+  }
+
+  /** Demo control: move one market by `pct` % (bounded), then re-quote it. */
+  async movePrice(symbol: string, pct: number): Promise<{ priceUsd: number; signatures: string[] }> {
+    const m = market(symbol);
+    if (!Number.isFinite(pct) || Math.abs(pct) > MAX_MOVE_PCT) throw new RangeError(`pct must be within ±${MAX_MOVE_PCT}`);
+    const initial = INITIAL_PRICES[m.symbol];
+    const next = this.state.prices[m.symbol] * (1 + pct / 100);
+    const bounded = Math.min(initial * PRICE_BAND.max, Math.max(initial * PRICE_BAND.min, next));
+    this.state.prices[m.symbol] = Number(bounded.toPrecision(8));
+    const a = await this.refreshPrices();
+    const b = await this.requote(m.symbol);
+    if (!a.ok || !b.ok) throw new Error("price move failed on-chain");
+    this.log("price moved", { symbol, pct, price: this.state.prices[m.symbol] });
+    return { priceUsd: this.state.prices[m.symbol], signatures: [a.signature, b.signature] };
+  }
+
+  /** Every ~30 s: re-seed after a validator reset, refresh oracles; re-quote every 10th tick. */
+  async keeperTick(): Promise<void> {
+    try {
+      const genesisHash = await this.chain.rpc.getGenesisHash().send();
+      if (genesisHash !== this.state.genesisHash || !this.seeded) {
+        this.log("validator reset detected: reseeding");
+        this.seeded = false;
+        await this.init();
+        await this.seedIfNeeded();
+      }
+      const r = await this.refreshPrices();
+      if (this.ticks++ % 10 === 0) for (const m of MARKETS) await this.requote(m.symbol);
+      this.lastKeeper = { at: Date.now(), ok: r.ok, signature: r.signature };
+    } catch (e) {
+      this.lastKeeper = { at: Date.now(), ok: false, error: String(e) };
+      this.log("keeper error", { error: String(e) });
+    }
+  }
+
+  /**
+   * Faucet + Phoenix onboarding for a demo wallet: SOL for fees, fake USDC, token
+   * accounts, and the guard's Phoenix trader account (registered and enabled).
+   * The wallet then signs one transaction: init mandate + wrap + Tilt deposit.
+   */
+  async prepare(owner: Address): Promise<{ accounts: TiltAccounts; ownerUsdc: Address; signature: string }> {
+    const payer = this.key("payer");
+    const t = await tiltAccounts(owner, MINTS.phoenix);
+    const ownerUsdc = await associatedTokenAddress(owner, MINTS.usdc);
+    const ixs: Instruction[] = [setComputeUnitLimitIx(600_000)];
+    if ((await this.chain.balance(owner)) < SOL) ixs.push(transferSol(payer, owner, 2n * SOL));
+    ixs.push(createAtaIdempotent(payer, ownerUsdc, owner, MINTS.usdc));
+    if ((await tokenAmount(this.chain, ownerUsdc)) < FAUCET_USDC / 10n) {
+      ixs.push(mintTo(MINTS.usdc, ownerUsdc, payer, FAUCET_USDC - (await tokenAmount(this.chain, ownerUsdc))));
+    }
+    ixs.push(createAtaIdempotent(payer, t.ownerToken, owner, MINTS.phoenix));
+    if (!(await this.chain.exists(t.traderAccount))) {
+      const taker0 = FIXTURE.actors.find((a) => a.name === "taker0")!;
+      ixs.push(
+        toInstruction(findInstruction("seedTaker0Collateral", "registerTaker0Trader"), this.keys, {
+          replace: { [taker0.pubkey]: t.guard, [taker0.traderAccount]: t.traderAccount },
+        }),
+        toInstruction(findInstruction("seedTaker0Collateral", "enableTaker0TraderCapabilities"), this.keys, {
+          replace: { [taker0.traderAccount]: t.traderAccount },
+        }),
+      );
+    }
+    ixs.push(createAtaIdempotent(payer, t.guardToken, t.guard, MINTS.phoenix));
+    const r = await this.chain.send(ixs, payer);
+    if (!r.ok) throw new Error(`prepare failed: ${r.logs.slice(-4).join(" | ")}`);
+    this.log("prepared wallet", { owner, signature: r.signature });
+    return { accounts: t, ownerUsdc, signature: r.signature };
+  }
+}
+
+export async function tokenAmount(chain: Chain, account: Address): Promise<bigint> {
+  const d = await chain.data(account);
+  if (!d || d.length < 72) return 0n;
+  return Buffer.from(d).readBigUInt64LE(64);
+}
+
+const signerMeta = (s: KeyPairSigner, writable: boolean): AccountMeta =>
+  ({ address: s.address, role: writable ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY_SIGNER, signer: s }) as AccountMeta;
+
+export function transferSol(from: KeyPairSigner, to: Address, amount: bigint): Instruction {
+  return {
+    programAddress: SYSTEM_PROGRAM_ID,
+    accounts: [signerMeta(from, true), { address: to, role: AccountRole.WRITABLE }],
+    data: new Writer().u32(2).u64(amount).done(),
+  };
+}
+
+export function createAtaIdempotent(payer: KeyPairSigner, ata: Address, owner: Address, mint: Address): Instruction {
+  return {
+    programAddress: ATA_PROGRAM_ID,
+    accounts: [
+      signerMeta(payer, true),
+      { address: ata, role: AccountRole.WRITABLE },
+      { address: owner, role: AccountRole.READONLY },
+      { address: mint, role: AccountRole.READONLY },
+      { address: SYSTEM_PROGRAM_ID, role: AccountRole.READONLY },
+      { address: SPL_TOKEN_PROGRAM_ID, role: AccountRole.READONLY },
+    ],
+    data: Uint8Array.from([1]),
+  };
+}
+
+export function mintTo(mint: Address, dest: Address, authority: KeyPairSigner, amount: bigint): Instruction {
+  return {
+    programAddress: SPL_TOKEN_PROGRAM_ID,
+    accounts: [
+      { address: mint, role: AccountRole.WRITABLE },
+      { address: dest, role: AccountRole.WRITABLE },
+      signerMeta(authority, false),
+    ],
+    data: new Writer().u8(7).u64(amount).done(),
+  };
+}

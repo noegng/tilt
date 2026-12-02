@@ -1,0 +1,21 @@
+{
+  "name": "@tilt/demonet",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bundle": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/demonet.mjs",
+    "e2e": "node scripts/e2e.ts"
+  },
+  "dependencies": {
+    "@ellipsis-labs/rise": "0.11.1",
+    "@noble/hashes": "^2.0.1",
+    "@solana/kit": "^8.4.0",
+    "@tilt/client": "*"
+  },
+  "devDependencies": { "@types/node": "^24", "esbuild": "^0.25.0", "typescript": "^5.9.3", "vitest": "^3.2.4" }
+}

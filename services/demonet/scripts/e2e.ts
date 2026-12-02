@@ -1,0 +1,123 @@
+// End-to-end demo over the public endpoints, exactly what the front does:
+// prepare → sign mandate + deposit → order OK → order refused (leverage) →
+// price drop → order refused (daily loss) → reduce-only close → withdraw.
+// Usage: API_URL=https://…/api node scripts/e2e.ts   (defaults to a local ops service)
+import { type Instruction, type KeyPairSigner, generateKeyPairSigner } from "@solana/kit";
+import {
+  type DemoConfig,
+  Side,
+  decodeMandate,
+  depositIx,
+  emberDepositIx,
+  explainFailure,
+  explorerTxUrl,
+  initMandateIx,
+  marketOrder,
+  parseTiltEvents,
+  placeMarketOrderIx,
+  setComputeUnitLimitIx,
+  tiltAccounts,
+  withdrawIx,
+} from "@tilt/client";
+import { Chain, type Sent } from "../src/chain.ts";
+
+const API = process.env.API_URL ?? "http://127.0.0.1:8787";
+const USDC = 1_000_000n;
+
+async function api<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`${API}${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = (await r.json()) as T & { error?: string };
+  if (!r.ok) throw new Error(`${path}: ${r.status} ${j.error}`);
+  return j;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+function check(label: string, cond: boolean, detail = "") {
+  console.log(`${cond ? "✅" : "❌"} ${label}${detail ? ` — ${detail}` : ""}`);
+  if (!cond) failures++;
+}
+
+const cfg = await api<DemoConfig>("/config");
+const chain = new Chain(process.env.RPC_URL ?? cfg.rpcUrl);
+const sol = cfg.markets.find((m) => m.symbol === "SOL")!;
+const btc = cfg.markets.find((m) => m.symbol === "BTC")!;
+const link = (s: Sent) => explorerTxUrl(s.signature, cfg.rpcUrl);
+
+const hugo: KeyPairSigner = await generateKeyPairSigner();
+console.log(`Hugo = ${hugo.address}`);
+
+// 1. Faucet + Phoenix onboarding of Hugo's guard.
+const prep = await api<{ ownerUsdc: string; signature: string }>("/prepare", { owner: hugo.address });
+check("prepare (SOL, USDC, guard registered on Phoenix)", !!prep.signature);
+const t = await tiltAccounts(hugo.address, cfg.mints.phoenix);
+
+// 2. Hugo signs his mandate and deposits 1 000 USDC, in one transaction.
+const limits = { maxLeverageX100: 500, maxDailyLossBps: 300, loosenDelaySecs: Math.max(120, cfg.minLoosenDelaySecs), markets: [sol.assetId, btc.assetId] };
+const amount = 1_000n * USDC;
+const onboard = await chain.send(
+  [
+    setComputeUnitLimitIx(400_000),
+    initMandateIx(hugo, t, limits),
+    emberDepositIx(hugo, cfg, prep.ownerUsdc as never, t.ownerToken, amount),
+    depositIx(hugo, t, cfg.env, amount),
+  ],
+  hugo,
+);
+check("mandate signed + 1 000 USDC deposited", onboard.ok, link(onboard));
+const m0 = decodeMandate((await chain.data(t.mandate))!);
+check("mandate on-chain: 5x, 3 %/day", m0.active.maxLeverageX100 === 500 && m0.active.maxDailyLossBps === 300);
+
+const order = (side: Side, lots: bigint, worst: number, reduceOnly = false): Instruction[] => [
+  setComputeUnitLimitIx(1_000_000),
+  placeMarketOrderIx(hugo, t, cfg.env, sol, marketOrder(sol, side, lots, worst, reduceOnly)),
+];
+const prices = async () => (await api<{ prices: Record<string, number> }>("/prices")).prices;
+
+// 3. Within the mandate: ~4x long SOL.
+let p = (await prices()).SOL;
+const lots4x = BigInt(Math.floor(((4_000 / p) * 10 ** sol.baseLotDecimals)));
+const ok = await chain.send(order(Side.Bid, lots4x, p * 1.01), hugo);
+const okEv = parseTiltEvents(ok.logs).find((e) => e.kind === "OK");
+check("order within mandate accepted", ok.ok && !!okEv, `lev ${okEv?.fields.lev_x100} / loss ${okEv?.fields.loss_bps} bps — ${link(ok)}`);
+
+// 4. Over the mandate: +2x more → refused by the program, recorded on-chain.
+const lots2x = BigInt(Math.floor(((2_000 / p) * 10 ** sol.baseLotDecimals)));
+const lev = await chain.send(order(Side.Bid, lots2x, p * 1.01), hugo, { skipPreflight: true });
+const levWhy = explainFailure(lev.logs);
+check("order over 5x refused on-chain (6001)", !lev.ok && levWhy.code === 6001, `${levWhy.title} — ${link(lev)}`);
+
+// 5. SOL drops: the day's loss passes 3 % → any new risk is refused (6002).
+const moved = await api<{ priceUsd: number }>("/price", { symbol: "SOL", pct: -1.2 });
+p = moved.priceUsd;
+const small = BigInt(Math.max(1, Math.floor(((50 / p) * 10 ** sol.baseLotDecimals))));
+const loss = await chain.send(order(Side.Bid, small, p * 1.01), hugo, { skipPreflight: true });
+const lossWhy = explainFailure(loss.logs);
+check("after the drop, new risk refused (6002)", !loss.ok && lossWhy.code === 6002, `${lossWhy.title} — ${lossWhy.detail} — ${link(loss)}`);
+
+// 6. Closing is always allowed.
+const close = await chain.send(order(Side.Ask, lots4x, p * 0.98, true), hugo);
+const closeEv = parseTiltEvents(close.logs).find((e) => e.kind === "OK");
+check("reduce-only close accepted while locked", close.ok && closeEv?.fields.reduced === "1", link(close));
+
+// 7. Withdraw to Hugo's wallet (Phoenix keeps deposits 150 slots before they can leave).
+let wd: Sent | null = null;
+for (let i = 0; i < 20; i++) {
+  wd = await chain.send([setComputeUnitLimitIx(600_000), withdrawIx(hugo, t, cfg.env, 500n * USDC)], hugo);
+  if (wd.ok) break;
+  const why = explainFailure(wd.logs);
+  if (why.by !== "phoenix") break;
+  console.log(`   … ${why.title}, retry in 15 s`);
+  await sleep(15_000);
+}
+check("withdraw 500 USDC to Hugo's wallet", !!wd?.ok, wd ? link(wd) : "");
+
+// Leave the market where we found it.
+await api("/price", { symbol: "SOL", pct: Number(((1 / (1 - 0.012) - 1) * 100).toFixed(4)) });
+
+console.log(failures ? `\n${failures} check(s) failed` : "\nAll demo steps passed");
+process.exit(failures ? 1 : 0);

@@ -1,0 +1,37 @@
+# Tilt demo network operator (seed after reset, oracle keeper, maker ladder, demo API).
+# Talks only to localhost (validator RPC; Caddy proxies /api to it).
+[Unit]
+Description=Tilt demo network operator (seed, keeper, API)
+After=tilt-demonet.service
+Wants=tilt-demonet.service
+
+[Service]
+User=tilt
+Group=tilt
+WorkingDirectory=/var/lib/tilt
+ExecStart=/usr/local/bin/node /opt/tilt/ops/demonet.mjs
+Environment=RPC_URL=http://127.0.0.1:8899
+Environment=PUBLIC_RPC_URL=https://tilt.46-62-214-3.sslip.io/rpc
+Environment=PUBLIC_WS_URL=wss://tilt.46-62-214-3.sslip.io/ws
+Environment=TILT_DAY_SECS=600
+Environment=TILT_MIN_LOOSEN_SECS=60
+Environment=STATE_PATH=/var/lib/tilt/ops-state.json
+Environment=PORT=8787
+Restart=always
+RestartSec=10
+CPUQuota=15%
+MemoryMax=256M
+Nice=10
+IPAddressAllow=localhost
+IPAddressDeny=any
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tilt
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tilt-ops
+
+[Install]
+WantedBy=multi-user.target

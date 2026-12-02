@@ -1,0 +1,23 @@
+# Block for /etc/caddy/Caddyfile (replaces the earlier placeholder block).
+tilt.46-62-214-3.sslip.io {
+	encode gzip
+	handle_path /rpc* {
+		@browser method GET HEAD
+		respond @browser "Tilt demo network: Solana JSON-RPC endpoint (POST only).
+Add it to a wallet or tool as a custom RPC: https://tilt.46-62-214-3.sslip.io/rpc
+View it in Solana Explorer: https://explorer.solana.com/?cluster=custom&customUrl=https%3A%2F%2Ftilt.46-62-214-3.sslip.io%2Frpc
+" 200
+		reverse_proxy 127.0.0.1:8899
+	}
+	handle_path /ws* {
+		reverse_proxy 127.0.0.1:8900
+	}
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		root * /opt/tilt/app
+		try_files {path} /index.html
+		file_server
+	}
+}
