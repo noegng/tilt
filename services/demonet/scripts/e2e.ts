@@ -16,6 +16,12 @@ import {
   marketOrder,
   parseTiltEvents,
   placeMarketOrderIx,
+  previewOrder,
+  priceToTicks,
+  quoteOrder,
+  viewFunding,
+  viewLiquidation,
+  fundingSummary,
   setComputeUnitLimitIx,
   tiltAccounts,
   withdrawIx,
@@ -82,9 +88,24 @@ const prices = async () => (await api<{ prices: Record<string, number> }>("/pric
 // 3. Within the mandate: ~4x long SOL.
 let p = (await prices()).SOL;
 const lots4x = BigInt(Math.floor(((4_000 / p) * 10 ** sol.baseLotDecimals)));
+// 3a. Before clicking: Hawkeye quote, funding, and the program's verdict + liquidation, simulated.
+const rpc = chain.rpc;
+const quote = await quoteOrder(rpc, cfg.env, sol, t.traderAccount, hugo.address, marketOrder(sol, Side.Bid, lots4x, p * 1.01), priceToTicks(sol, p));
+check("Hawkeye quote: fully filled, fee > 0", quote.fullyFilled && quote.feeUsd > 0, `avg ${quote.avgPriceUsd?.toFixed(3)} $, slippage ${quote.slippageBps} bps, fee ${quote.feeUsd.toFixed(2)} $`);
+const fund = fundingSummary(await viewFunding(rpc, cfg.env, t.traderAccount, sol.assetId, hugo.address));
+check("Hawkeye funding read", Number.isFinite(fund.currentPct), `${fund.currentPct} % now, ${fund.projected1hPct} % projected 1 h`);
+const pre = await previewOrder(rpc, hugo, t, cfg.env, sol, marketOrder(sol, Side.Bid, lots4x, p * 1.01));
+check("preview: Tilt would accept, with a liquidation price", pre.ok && !!pre.liquidationUsd, pre.ok ? `liq ${pre.liquidationUsd?.toFixed(2)} $, lev ${pre.levX100}` : pre.why.title);
+const pre20 = await previewOrder(rpc, hugo, t, cfg.env, sol, marketOrder(sol, Side.Bid, BigInt(Math.floor((20_000 / p) * 10 ** sol.baseLotDecimals)), p * 1.01));
+check("preview: Tilt would refuse a 20x (6001), nothing sent", !pre20.ok && pre20.why.code === 6001, pre20.ok ? "" : pre20.why.title);
+
 const ok = await chain.send(order(Side.Bid, lots4x, p * 1.01), hugo);
 const okEv = parseTiltEvents(ok.logs).find((e) => e.kind === "OK");
 check("order within mandate accepted", ok.ok && !!okEv, `lev ${okEv?.fields.lev_x100} / loss ${okEv?.fields.loss_bps} bps — ${link(ok)}`);
+const liq = await viewLiquidation(rpc, cfg.env, t.traderAccount, sol.assetId, hugo.address);
+const liqUsd = Number(liq.liquidationPriceTicks) * sol.tickSize / 10 ** (6 - sol.baseLotDecimals);
+const predicted = pre.ok ? (pre.liquidationUsd ?? 0) : 0;
+check("predicted liquidation = Hawkeye's after the order (±0.5 %)", Math.abs(liqUsd - predicted) <= 0.005 * liqUsd, `predicted ${predicted.toFixed(2)} $, actual ${liqUsd.toFixed(2)} $`);
 
 // 4. Over the mandate: +2x more → refused by the program, recorded on-chain.
 const lots2x = BigInt(Math.floor(((2_000 / p) * 10 ** sol.baseLotDecimals)));

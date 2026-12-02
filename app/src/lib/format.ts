@@ -28,3 +28,10 @@ export function duration(secs: number): string {
   if (secs % 60 === 0) return `${secs / 60} min`;
   return `${secs} s`;
 }
+
+/** Signed percentage, e.g. "+0,012 %" or "-23,4 %". */
+export const pctSigned = (x: number, decimals = 3) => {
+  const r = Math.round(x * 10 ** decimals) / 10 ** decimals;
+  if (r === 0) return "0 %";
+  return `${r > 0 ? "+" : ""}${new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: decimals }).format(r)} %`;
+};

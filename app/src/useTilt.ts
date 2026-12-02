@@ -17,6 +17,11 @@ import {
   explainFailure,
   initMandateIx,
   marketOrder,
+  previewOrder,
+  quoteOrder,
+  viewFunding,
+  fundingSummary,
+  priceToTicks,
   parseTiltEvents,
   placeMarketOrderIx,
   readAccount,
@@ -287,6 +292,28 @@ export function useTilt() {
       report(r, "Ordre direct chez Phoenix accepté (inattendu !)");
     });
 
+  /** "Before you click": Hawkeye quote + funding, and the simulated Tilt transaction. Nothing is sent. */
+  const preview = useCallback(
+    async (symbol: string, side: Side, notionalUsd: number) => {
+      if (!cfg || !wallet || !accts || !rpc) return null;
+      const m = market(symbol);
+      const p = priceOf(symbol);
+      if (!p) return null;
+      const lots = baseToLots(m, notionalUsd / p);
+      if (lots <= 0n) return null;
+      const o = marketOrder(m, side, lots, side === Side.Bid ? p * 1.01 : p * 0.99);
+      const [quote, funding, verdict] = await Promise.all([
+        quoteOrder(rpc, cfg.env, m, accts.t.traderAccount, wallet.address, o, priceToTicks(m, p)).catch(() => null),
+        viewFunding(rpc, cfg.env, accts.t.traderAccount, m.assetId, wallet.address)
+          .then(fundingSummary)
+          .catch(() => null),
+        previewOrder(rpc, wallet, accts.t, cfg.env, m, o).catch(() => null),
+      ]);
+      return { quote, funding, verdict, priceUsd: p };
+    },
+    [cfg, wallet, accts, rpc, market, priceOf],
+  );
+
   const newWallet = () => {
     forgetWallet();
     location.reload();
@@ -304,6 +331,7 @@ export function useTilt() {
     busy,
     now,
     priceOf,
+    preview,
     actions: { onboard, order, close, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },
   };
 }
