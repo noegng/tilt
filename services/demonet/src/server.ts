@@ -98,6 +98,12 @@ export function startServer(ops: Ops, cfg: ServerConfig, port: number, host = "1
           lastKeeper: ops.lastKeeper,
         });
       }
+      if (req.method === "GET" && path === "/liqmap") {
+        const symbol = new URL(req.url ?? "/", "http://x").searchParams.get("symbol") ?? "";
+        if (!MARKETS.some((m) => m.symbol === symbol)) throw new HttpError(400, "unknown symbol");
+        if (!ops.seeded) throw new HttpError(503, "demo network is starting");
+        return json(res, 200, await ops.liqMap(symbol));
+      }
       if (req.method === "POST" && path === "/prepare") {
         const b = await body(req);
         let owner;

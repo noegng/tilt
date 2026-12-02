@@ -1,4 +1,4 @@
-import type { DemoConfig } from "@tilt/client";
+import type { DemoConfig, LiqMap } from "@tilt/client";
 
 export type Health = {
   seeded: boolean;
@@ -22,5 +22,6 @@ export const api = {
   config: () => call<DemoConfig>("/config"),
   health: () => call<Health>("/health"),
   prepare: (owner: string) => call<{ ownerUsdc: string; signature: string }>("/prepare", { owner }),
+  liqmap: (symbol: string) => call<LiqMap>(`/liqmap?symbol=${encodeURIComponent(symbol)}`),
   price: (symbol: string, pct: number) => call<{ priceUsd: number }>("/price", { symbol, pct }),
 };

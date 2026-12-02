@@ -31,7 +31,7 @@ export const FIXTURE = fixture as unknown as {
     initialMarkPriceAtoms: number;
     defaultTakerFeeMicro: number;
   }[];
-  actors: { name: string; seed: string; pubkey: string; traderAccount: string }[];
+  actors: { name: string; seed: string; pubkey: string; traderAccount: string; fakeUsdcTokenAccount: string; phoenixTokenAccount: string }[];
   setupTransactions: FxTransaction[];
   actionTemplates: FxTransaction[];
 };
@@ -112,12 +112,14 @@ export function findInstruction(tx: string, name: string): FxInstruction {
 export function toInstruction(
   ix: FxInstruction,
   keys: Keys,
-  opts: { replace?: Record<string, Address>; data?: Uint8Array } = {},
+  /** `signers`: wallets that keep signing when their address is swapped in. */
+  opts: { replace?: Record<string, Address>; data?: Uint8Array; signers?: KeyPairSigner[] } = {},
 ): Instruction {
   const accounts: AccountMeta[] = ix.accounts.map((a) => {
     const swapped = opts.replace?.[a.pubkey];
     const addr = swapped ?? address(a.pubkey);
-    const isSigner = a.isSigner && !swapped;
+    const kept = swapped ? opts.signers?.find((s) => s.address === swapped) : undefined;
+    const isSigner = a.isSigner && (!swapped || !!kept);
     const role = isSigner
       ? a.isWritable
         ? AccountRole.WRITABLE_SIGNER
@@ -126,7 +128,7 @@ export function toInstruction(
         ? AccountRole.WRITABLE
         : AccountRole.READONLY;
     if (!isSigner) return { address: addr, role };
-    const signer = keys.byAddress.get(addr);
+    const signer = kept ?? keys.byAddress.get(addr);
     if (!signer) throw new Error(`no fixture key for signer ${addr} in ${ix.name}`);
     return { address: addr, role, signer } as AccountMeta;
   });

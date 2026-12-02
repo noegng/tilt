@@ -12,7 +12,10 @@ import {
   priceToTicks,
   setComputeUnitLimitIx,
   tiltAccounts,
+  type LiqMap,
+  readLiqMap,
 } from "@tilt/client";
+import { CROWD, crowdOrderIx, crowdSetupIxs, crowdSigner } from "./crowd.ts";
 import type { Chain, Sent } from "./chain.ts";
 import { ladder, makerLevelsData, nextOracleTimestamp, oracleUpdateData, splineUpdateData } from "./encode.ts";
 import { ENV, FIXTURE, INITIAL_PRICES, MARKETS, MINTS, type Keys, findInstruction, market, toInstruction } from "./fixture.ts";
@@ -93,6 +96,7 @@ export class Ops {
     if (await this.isSeeded()) {
       this.seeded = true;
       this.log("already seeded");
+      await this.seedCrowd();
       return;
     }
     const t0 = Date.now();
@@ -117,6 +121,45 @@ export class Ops {
     await this.refreshPrices();
     for (const m of MARKETS) await this.requote(m.symbol);
     this.log("seeded", { secs: Math.round((Date.now() - t0) / 1000) });
+    await this.seedCrowd();
+  }
+
+  /** Other Phoenix traders with open positions (idempotent: existing traders are skipped). */
+  async seedCrowd(): Promise<void> {
+    const payer = this.key("payer");
+    let opened = 0;
+    for (const c of CROWD) {
+      const w = await crowdSigner(c);
+      const setup = await crowdSetupIxs(this.keys, w, c.collateralUsd);
+      if (await this.chain.exists(setup.trader)) continue;
+      const r = await this.chain.send(setup.ixs, payer);
+      if (!r.ok) {
+        this.log("crowd setup failed (continuing)", { seed: c.seed, logs: r.logs.slice(-3) });
+        continue;
+      }
+      const o = await this.chain.send(crowdOrderIx(w, setup.trader, c, this.state.prices[c.symbol]), payer);
+      if (!o.ok) this.log("crowd order failed (continuing)", { seed: c.seed, logs: o.logs.slice(-3) });
+      else opened++;
+    }
+    if (opened) {
+      for (const m of MARKETS) await this.requote(m.symbol);
+      this.log("crowd seeded", { opened });
+    }
+  }
+
+  private liqCache = new Map<string, Promise<LiqMap>>();
+  private liqAt = new Map<string, number>();
+
+  /** The exact liquidation map of a market (cached 15 s: one Hawkeye read per trader). */
+  liqMap(symbol: string): Promise<LiqMap> {
+    const at = this.liqAt.get(symbol) ?? 0;
+    const hit = this.liqCache.get(symbol);
+    if (hit && Date.now() - at < 15_000) return hit;
+    const p = readLiqMap(this.chain.rpc, ENV, market(symbol), this.key("payer").address);
+    this.liqCache.set(symbol, p);
+    this.liqAt.set(symbol, Date.now());
+    p.catch(() => this.liqAt.set(symbol, 0));
+    return p;
   }
 
   /** Oracle (mark + spot) for every market and every spline mid, at the current demo prices. */

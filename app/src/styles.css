@@ -617,3 +617,41 @@ input[type="range"] {
   background: rgba(242, 109, 109, 0.1);
   color: #ffd2d2;
 }
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--muted);
+}
+.legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.liq-plot svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.liq-plot .axis {
+  fill: var(--muted);
+  font-size: 13px;
+}
+.liq-plot .marker line {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+.liq-plot .marker text {
+  fill: var(--text);
+  font-size: 13.5px;
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 3px;
+}
+.tip {
+  min-height: 1.4em;
+  margin-top: 4px;
+}

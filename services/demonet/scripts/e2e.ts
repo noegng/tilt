@@ -107,6 +107,17 @@ const liqUsd = Number(liq.liquidationPriceTicks) * sol.tickSize / 10 ** (6 - sol
 const predicted = pre.ok ? (pre.liquidationUsd ?? 0) : 0;
 check("predicted liquidation = Hawkeye's after the order (±0.5 %)", Math.abs(liqUsd - predicted) <= 0.005 * liqUsd, `predicted ${predicted.toFixed(2)} $, actual ${liqUsd.toFixed(2)} $`);
 
+// 3b. The exact liquidation map shows Hugo among the other Phoenix traders.
+// The map is cached 15 s by the service: wait for the refresh that includes Hugo's order.
+let map = { traders: 0, positions: [] as { trader: string; liqUsd: number }[] };
+let mineOnMap: { trader: string; liqUsd: number } | undefined;
+for (let i = 0; i < 8 && !mineOnMap; i++) {
+  if (i) await sleep(4_000);
+  map = await api<typeof map>("/liqmap?symbol=SOL");
+  mineOnMap = map.positions.find((x) => x.trader === t.traderAccount);
+}
+check("liquidation map lists Hugo with Hawkeye's price", !!mineOnMap && Math.abs(mineOnMap.liqUsd - liqUsd) <= 0.005 * liqUsd, `${map.traders} traders, ${map.positions.length} SOL positions`);
+
 // 4. Over the mandate: +2x more → refused by the program, recorded on-chain.
 const lots2x = BigInt(Math.floor(((2_000 / p) * 10 ** sol.baseLotDecimals)));
 const lev = await chain.send(order(Side.Bid, lots2x, p * 1.01), hugo, { skipPreflight: true });

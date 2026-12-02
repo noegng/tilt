@@ -1,5 +1,6 @@
 import { Side } from "@tilt/client";
 import { useEffect, useRef, useState } from "react";
+import { LiqMap } from "./LiqMap.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
 import type { Tilt } from "../useTilt.ts";
 
@@ -73,181 +74,197 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
   const busy = tilt.busy === `order-${symbol}`;
 
   return (
-    <section className="card ticket">
-      <div className="card-head">
-        <h2>Ordre au marché</h2>
-        <span className="muted small">
-          passe par le programme Tilt, jamais en direct
-        </span>
-      </div>
-      <div className="tabs">
-        {cfg.markets.map((x) => (
-          <button
-            key={x.symbol}
-            className={`tab ${x.symbol === symbol ? "on" : ""}`}
-            onClick={() => setSymbol(x.symbol)}
-          >
-            {x.symbol}-PERP{" "}
-            <span className="muted">{price(tilt.priceOf(x.symbol))}</span>
-            {!m.active.markets.includes(x.assetId) ? (
-              <span className="tag">hors mandat</span>
-            ) : null}
-          </button>
-        ))}
-      </div>
-      <div className="seg">
-        <button
-          className={`seg-btn long ${side === Side.Bid ? "on" : ""}`}
-          onClick={() => setSide(Side.Bid)}
-        >
-          Long
-        </button>
-        <button
-          className={`seg-btn short ${side === Side.Ask ? "on" : ""}`}
-          onClick={() => setSide(Side.Ask)}
-        >
-          Short
-        </button>
-      </div>
-      <div className="field">
-        <span>Taille (en multiple de ton équité)</span>
-        <div className="chips">
-          {MULTIPLES.map((x) => (
+    <>
+      <section className="card ticket">
+        <div className="card-head">
+          <h2>Ordre au marché</h2>
+          <span className="muted small">
+            passe par le programme Tilt, jamais en direct
+          </span>
+        </div>
+        <div className="tabs">
+          {cfg.markets.map((x) => (
             <button
-              key={x}
-              className={`chip ${x === multiple ? "on" : ""}`}
-              onClick={() => setMultiple(x)}
+              key={x.symbol}
+              className={`tab ${x.symbol === symbol ? "on" : ""}`}
+              onClick={() => setSymbol(x.symbol)}
             >
-              {x}x
+              {x.symbol}-PERP{" "}
+              <span className="muted">{price(tilt.priceOf(x.symbol))}</span>
+              {!m.active.markets.includes(x.assetId) ? (
+                <span className="tag">hors mandat</span>
+              ) : null}
             </button>
           ))}
         </div>
-      </div>
-
-      <div className="before">
-        <h3>Avant de cliquer</h3>
-        <ul>
-          <li>
-            Taille : <strong>{usd(notional, 0)}</strong> ≈{" "}
-            {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol}, prix
-            limite {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1 %)
-          </li>
-          <li>
-            Levier après l'ordre :{" "}
-            <strong
-              className={
-                levAfter > m.active.maxLeverageX100 && increases ? "bad" : ""
-              }
-            >
-              {lev(levAfter)}
-            </strong>{" "}
-            · ton mandat : {lev(m.active.maxLeverageX100)}
-          </li>
-          <li>
-            Exécution (cotation Hawkeye sur le carnet) :{" "}
-            {q ? (
-              q.rejected ? (
-                <span className="warn-text">
-                  Phoenix ne remplirait pas cet ordre ({q.rejected})
-                </span>
-              ) : (
-                <>
-                  prix moyen{" "}
-                  <strong>{q.avgPriceUsd ? price(q.avgPriceUsd) : "—"}</strong>,
-                  glissement {q.slippageBps ?? "—"} pb, frais {usd(q.feeUsd)}
-                  {!q.fullyFilled ? (
-                    <span className="warn-text">
-                      {" "}
-                      · rempli à {qty(
-                        q.filledBase,
-                        market.baseLotDecimals,
-                      )}{" "}
-                      {symbol} seulement
-                    </span>
-                  ) : null}
-                </>
-              )
-            ) : (
-              <span className="muted">frais ≈ {usd(fee)}…</span>
-            )}
-          </li>
-          <li>
-            Funding {symbol} :{" "}
-            {f ? (
-              `${pctSigned(f.currentPct)} maintenant, ${pctSigned(f.projected1hPct)} projeté sur 1 h`
-            ) : (
-              <span className="muted">…</span>
-            )}
-          </li>
-          {pos?.liquidationUsd ? (
-            <li>
-              Ta position {symbol} est liquidée à{" "}
-              <strong>{price(pos.liquidationUsd)}</strong> (
-              {(((pos.liquidationUsd - p) / p) * 100)
-                .toFixed(1)
-                .replace(".", ",")}{" "}
-              % du prix)
-            </li>
-          ) : null}
-        </ul>
-        <div className={`verdict ${v ? (v.ok ? "ok" : "refused") : "pending"}`}>
-          <div>
-            {v ? (
-              v.ok ? (
-                <>
-                  <strong>Le programme Tilt accepterait.</strong> Levier après
-                  l'ordre {lev(v.levX100)}
-                  {v.liquidationUsd ? (
-                    <>
-                      {" "}
-                      · liquidation officielle (Hawkeye) à{" "}
-                      <strong>{price(v.liquidationUsd)}</strong> (
-                      {pctSigned(((v.liquidationUsd - p) / p) * 100, 1)} du
-                      prix)
-                    </>
-                  ) : null}
-                  .
-                </>
-              ) : (
-                <>
-                  <strong>Le programme Tilt refuserait : {v.why.title}.</strong>{" "}
-                  {v.why.detail}
-                </>
-              )
-            ) : (
-              <span className="muted">Simulation de la transaction Tilt…</span>
-            )}
-          </div>
-          <div className="fine">
-            Transaction réelle simulée sur le réseau, rien n'est envoyé.
+        <div className="seg">
+          <button
+            className={`seg-btn long ${side === Side.Bid ? "on" : ""}`}
+            onClick={() => setSide(Side.Bid)}
+          >
+            Long
+          </button>
+          <button
+            className={`seg-btn short ${side === Side.Ask ? "on" : ""}`}
+            onClick={() => setSide(Side.Ask)}
+          >
+            Short
+          </button>
+        </div>
+        <div className="field">
+          <span>Taille (en multiple de ton équité)</span>
+          <div className="chips">
+            {MULTIPLES.map((x) => (
+              <button
+                key={x}
+                className={`chip ${x === multiple ? "on" : ""}`}
+                onClick={() => setMultiple(x)}
+              >
+                {x}x
+              </button>
+            ))}
           </div>
         </div>
-        {warnings.length && !v ? (
-          <div className="banner warn">
-            {warnings.map((w) => (
-              <div key={w}>{w}</div>
-            ))}
-            <div className="small">
-              Tu peux l'envoyer pour le constater : le refus sera inscrit
-              on-chain.
+
+        <div className="before">
+          <h3>Avant de cliquer</h3>
+          <ul>
+            <li>
+              Taille : <strong>{usd(notional, 0)}</strong> ≈{" "}
+              {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol},
+              prix limite {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1 %)
+            </li>
+            <li>
+              Levier après l'ordre :{" "}
+              <strong
+                className={
+                  levAfter > m.active.maxLeverageX100 && increases ? "bad" : ""
+                }
+              >
+                {lev(levAfter)}
+              </strong>{" "}
+              · ton mandat : {lev(m.active.maxLeverageX100)}
+            </li>
+            <li>
+              Exécution (cotation Hawkeye sur le carnet) :{" "}
+              {q ? (
+                q.rejected ? (
+                  <span className="warn-text">
+                    Phoenix ne remplirait pas cet ordre ({q.rejected})
+                  </span>
+                ) : (
+                  <>
+                    prix moyen{" "}
+                    <strong>
+                      {q.avgPriceUsd ? price(q.avgPriceUsd) : "—"}
+                    </strong>
+                    , glissement {q.slippageBps ?? "—"} pb, frais{" "}
+                    {usd(q.feeUsd)}
+                    {!q.fullyFilled ? (
+                      <span className="warn-text">
+                        {" "}
+                        · rempli à {qty(
+                          q.filledBase,
+                          market.baseLotDecimals,
+                        )}{" "}
+                        {symbol} seulement
+                      </span>
+                    ) : null}
+                  </>
+                )
+              ) : (
+                <span className="muted">frais ≈ {usd(fee)}…</span>
+              )}
+            </li>
+            <li>
+              Funding {symbol} :{" "}
+              {f ? (
+                `${pctSigned(f.currentPct)} maintenant, ${pctSigned(f.projected1hPct)} projeté sur 1 h`
+              ) : (
+                <span className="muted">…</span>
+              )}
+            </li>
+            {pos?.liquidationUsd ? (
+              <li>
+                Ta position {symbol} est liquidée à{" "}
+                <strong>{price(pos.liquidationUsd)}</strong> (
+                {(((pos.liquidationUsd - p) / p) * 100)
+                  .toFixed(1)
+                  .replace(".", ",")}{" "}
+                % du prix)
+              </li>
+            ) : null}
+          </ul>
+          <div
+            className={`verdict ${v ? (v.ok ? "ok" : "refused") : "pending"}`}
+          >
+            <div>
+              {v ? (
+                v.ok ? (
+                  <>
+                    <strong>Le programme Tilt accepterait.</strong> Levier après
+                    l'ordre {lev(v.levX100)}
+                    {v.liquidationUsd ? (
+                      <>
+                        {" "}
+                        · liquidation officielle (Hawkeye) à{" "}
+                        <strong>{price(v.liquidationUsd)}</strong> (
+                        {pctSigned(((v.liquidationUsd - p) / p) * 100, 1)} du
+                        prix)
+                      </>
+                    ) : null}
+                    .
+                  </>
+                ) : (
+                  <>
+                    <strong>
+                      Le programme Tilt refuserait : {v.why.title}.
+                    </strong>{" "}
+                    {v.why.detail}
+                  </>
+                )
+              ) : (
+                <span className="muted">
+                  Simulation de la transaction Tilt…
+                </span>
+              )}
+            </div>
+            <div className="fine">
+              Transaction réelle simulée sur le réseau, rien n'est envoyé.
             </div>
           </div>
-        ) : null}
-        {v && !v.ok ? (
-          <div className="fine">
-            Tu peux l'envoyer quand même pour le constater : le refus sera
-            inscrit on-chain.
-          </div>
-        ) : null}
-      </div>
+          {warnings.length && !v ? (
+            <div className="banner warn">
+              {warnings.map((w) => (
+                <div key={w}>{w}</div>
+              ))}
+              <div className="small">
+                Tu peux l'envoyer pour le constater : le refus sera inscrit
+                on-chain.
+              </div>
+            </div>
+          ) : null}
+          {v && !v.ok ? (
+            <div className="fine">
+              Tu peux l'envoyer quand même pour le constater : le refus sera
+              inscrit on-chain.
+            </div>
+          ) : null}
+        </div>
 
-      <button
-        className={`primary big ${side === Side.Bid ? "long" : "short"}`}
-        disabled={!!tilt.busy || !p || equity <= 0}
-        onClick={() => tilt.actions.order(symbol, side, notional, label)}
-      >
-        {busy ? "Envoi…" : label}
-      </button>
-    </section>
+        <button
+          className={`primary big ${side === Side.Bid ? "long" : "short"}`}
+          disabled={!!tilt.busy || !p || equity <= 0}
+          onClick={() => tilt.actions.order(symbol, side, notional, label)}
+        >
+          {busy ? "Envoi…" : label}
+        </button>
+      </section>
+      <LiqMap
+        symbol={symbol}
+        mine={pos?.liquidationUsd ?? null}
+        projected={v && v.ok ? v.liquidationUsd : null}
+      />
+    </>
   );
 }
