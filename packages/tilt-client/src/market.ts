@@ -9,7 +9,7 @@ import {
   address,
 } from "@solana/kit";
 import { type MarketOrder, OrderFlags, Side, Writer } from "./codec.ts";
-import { EMBER_PROGRAM_ID, type PhoenixEnv, SPL_TOKEN_PROGRAM_ID } from "./ixs.ts";
+import { EMBER_PROGRAM_ID, type FlightBuilder, type PhoenixEnv, SPL_TOKEN_PROGRAM_ID } from "./ixs.ts";
 
 /** Phoenix quote lots are USDC atoms (6 decimals). */
 export const QUOTE_DECIMALS = 6;
@@ -35,6 +35,8 @@ export type DemoConfig = {
   mints: { usdc: Address; phoenix: Address };
   ember: { state: Address; vault: Address };
   markets: DemoMarket[];
+  /** Tilt's Flight builder (revenue: a builder fee on orders routed through Flight). */
+  flightBuilder?: FlightBuilder & { feeBps: number };
 };
 
 export function priceToTicks(m: Pick<DemoMarket, "baseLotDecimals" | "tickSize">, priceUsd: number): bigint {

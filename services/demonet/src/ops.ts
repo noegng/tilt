@@ -15,7 +15,8 @@ import {
   type LiqMap,
   readLiqMap,
 } from "@tilt/client";
-import { CROWD, crowdOrderIx, crowdSetupIxs, crowdSigner } from "./crowd.ts";
+import { BUILDER_FEE_BPS, CROWD, builderSigner, crowdOrderIx, crowdSetupIxs, crowdSigner, flightInitIx, registerBuilderIx } from "./crowd.ts";
+import { flightBuilderState, flightGlobalState } from "@tilt/client";
 import type { Chain, Sent } from "./chain.ts";
 import { ladder, makerLevelsData, nextOracleTimestamp, oracleUpdateData, splineUpdateData } from "./encode.ts";
 import { ENV, FIXTURE, INITIAL_PRICES, MARKETS, MINTS, type Keys, findInstruction, market, toInstruction } from "./fixture.ts";
@@ -97,6 +98,7 @@ export class Ops {
       this.seeded = true;
       this.log("already seeded");
       await this.seedCrowd();
+      await this.setupFlight();
       return;
     }
     const t0 = Date.now();
@@ -122,6 +124,7 @@ export class Ops {
     for (const m of MARKETS) await this.requote(m.symbol);
     this.log("seeded", { secs: Math.round((Date.now() - t0) / 1000) });
     await this.seedCrowd();
+    await this.setupFlight();
   }
 
   /** Other Phoenix traders with open positions (idempotent: existing traders are skipped). */
@@ -144,6 +147,29 @@ export class Ops {
     if (opened) {
       for (const m of MARKETS) await this.requote(m.symbol);
       this.log("crowd seeded", { opened });
+    }
+  }
+
+  /** Flight on the demo network: global state, then Tilt's builder (Phoenix trader + 1 bp). Idempotent. */
+  async setupFlight(): Promise<void> {
+    const payer = this.key("payer");
+    if (!(await this.chain.exists(await flightGlobalState()))) {
+      const r = await this.chain.send([await flightInitIx(payer, 10n)], payer);
+      this.log(r.ok ? "flight initialised" : "flight init failed", r.ok ? {} : { logs: r.logs.slice(-3) });
+      if (!r.ok) return;
+    }
+    const b = await builderSigner();
+    const setup = await crowdSetupIxs(this.keys, b, 10);
+    if (!(await this.chain.exists(setup.trader))) {
+      const r = await this.chain.send(setup.ixs, payer);
+      if (!r.ok) return this.log("builder trader failed", { logs: r.logs.slice(-3) });
+    }
+    if (!(await this.chain.exists(await flightBuilderState(b.address)))) {
+      const r = await this.chain.send(
+        [transferSol(payer, b.address, SOL / 10n), await registerBuilderIx(b, setup.trader, BUILDER_FEE_BPS)],
+        payer,
+      );
+      this.log(r.ok ? "flight builder registered" : "flight builder failed", r.ok ? { builder: b.address } : { logs: r.logs.slice(-4) });
     }
   }
 

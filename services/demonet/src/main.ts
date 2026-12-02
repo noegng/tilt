@@ -1,6 +1,8 @@
 // Tilt demo network operator: seeds Phoenix on a fresh validator, keeps oracles fresh,
 // quotes a tight book, and serves the demo API.
+import { traderAccountAddress } from "@tilt/client";
 import { Chain } from "./chain.ts";
+import { BUILDER_FEE_BPS, builderSigner } from "./crowd.ts";
 import { loadKeys } from "./fixture.ts";
 import { Ops } from "./ops.ts";
 import { startServer } from "./server.ts";
@@ -15,6 +17,10 @@ const cfg = {
   publicWsUrl: env("PUBLIC_WS_URL", rpcUrl.replace(/^http/, "ws").replace(/:8899$/, ":8900")),
   daySecs: Number(env("TILT_DAY_SECS", "600")),
   minLoosenDelaySecs: Number(env("TILT_MIN_LOOSEN_SECS", "60")),
+  flightBuilder: await (async () => {
+    const b = await builderSigner();
+    return { authority: b.address, traderAccount: await traderAccountAddress(b.address), feeBps: Number(BUILDER_FEE_BPS) };
+  })(),
 };
 
 const chain = new Chain(rpcUrl);

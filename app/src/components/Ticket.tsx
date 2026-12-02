@@ -176,6 +176,11 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
                 <span className="muted">frais ≈ {usd(fee)}…</span>
               )}
             </li>
+            {cfg.flightBuilder ? (
+              <li>
+                Frais Tilt : {cfg.flightBuilder.feeBps} pb ≈ {usd((notional * cfg.flightBuilder.feeBps) / 10_000)}, prélevés par Phoenix Flight
+              </li>
+            ) : null}
             <li>
               Funding {symbol} :{" "}
               {f ? (

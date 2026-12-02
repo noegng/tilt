@@ -2,7 +2,8 @@
 // leverages, so the exact liquidation map shows a real-looking market instead of
 // Hugo alone. Keys are deterministic and public (demo network only, fake USDC).
 import { createHash } from "node:crypto";
-import { type Address, type Instruction, type KeyPairSigner, createKeyPairSignerFromPrivateKeyBytes } from "@solana/kit";
+import { AccountRole as Role, type Address, type Instruction, type KeyPairSigner, createKeyPairSignerFromPrivateKeyBytes } from "@solana/kit";
+import { FLIGHT_PROGRAM_ID, PHOENIX_PROGRAM_ID, Writer, discriminant, flightBuilderState, flightGlobalState } from "@tilt/client";
 import { Side, associatedTokenAddress, directPhoenixOrderIx, marketOrder, baseToLots, setComputeUnitLimitIx } from "@tilt/client";
 import { traderAccountAddress } from "@tilt/client";
 import { ENV, FIXTURE, MINTS, type Keys, findInstruction, market, toInstruction } from "./fixture.ts";
@@ -94,4 +95,45 @@ export function crowdOrderIx(w: KeyPairSigner, trader: Address, m: CrowdMember, 
     setComputeUnitLimitIx(1_000_000),
     directPhoenixOrderIx(w, { traderAccount: trader } as never, ENV, mk, marketOrder(mk, side, lots, worst)),
   ];
+}
+
+// ---------- Tilt's Flight builder on the demo network ----------
+
+/** Public, deterministic demo key: the builder's fees are fake USDC on the demo network. */
+export const BUILDER_SEED = "tilt-flight-builder-demo-v1";
+export const BUILDER_FEE_BPS = 1n;
+const SYSTEM = "11111111111111111111111111111111" as Address;
+
+export async function builderSigner(): Promise<KeyPairSigner> {
+  return createKeyPairSignerFromPrivateKeyBytes(createHash("sha256").update(BUILDER_SEED).digest());
+}
+
+/** Flight `init` (as in Rise's LiteSVM context: global state, Phoenix, payer, system). */
+export async function flightInitIx(payer: KeyPairSigner, maxFeeCapBps: bigint): Promise<Instruction> {
+  return {
+    programAddress: FLIGHT_PROGRAM_ID,
+    accounts: [
+      { address: await flightGlobalState(), role: Role.WRITABLE },
+      { address: PHOENIX_PROGRAM_ID, role: Role.READONLY },
+      { address: payer.address, role: Role.WRITABLE_SIGNER, signer: payer } as never,
+      { address: SYSTEM, role: Role.READONLY },
+    ],
+    data: new Writer().bytes(discriminant("init")).u64(maxFeeCapBps).done(),
+  };
+}
+
+/** Flight `register_builder` (Rise `create_register_builder_ix`): pda index 0, subaccount 0. */
+export async function registerBuilderIx(b: KeyPairSigner, traderAccount: Address, feeBps: bigint): Promise<Instruction> {
+  return {
+    programAddress: FLIGHT_PROGRAM_ID,
+    accounts: [
+      { address: await flightGlobalState(), role: Role.READONLY },
+      { address: PHOENIX_PROGRAM_ID, role: Role.READONLY },
+      { address: b.address, role: Role.WRITABLE_SIGNER, signer: b } as never,
+      { address: traderAccount, role: Role.WRITABLE },
+      { address: await flightBuilderState(b.address), role: Role.WRITABLE },
+      { address: SYSTEM, role: Role.READONLY },
+    ],
+    data: new Writer().bytes(discriminant("register_builder")).u8(0).u8(0).u64(feeBps).done(),
+  };
 }

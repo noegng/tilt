@@ -18,6 +18,7 @@ import {
   initMandateIx,
   marketOrder,
   previewOrder,
+  routeOrder,
   quoteOrder,
   viewFunding,
   fundingSummary,
@@ -209,15 +210,16 @@ export function useTilt() {
       const lots = baseToLots(m, notionalUsd / p);
       if (lots <= 0n) throw new Error("Taille trop petite");
       const worst = side === Side.Bid ? p * 1.01 : p * 0.99;
-      const r = await send(
-        [setComputeUnitLimitIx(1_000_000), placeMarketOrderIx(wallet, accts.t, cfg.env, m, marketOrder(m, side, lots, worst))],
-        true,
-      );
+      if (!rpc) return;
+      const routed = await routeOrder(rpc, wallet, accts.t, cfg.env, m, marketOrder(m, side, lots, worst), cfg.flightBuilder);
+      const r = await send([setComputeUnitLimitIx(1_000_000), routed.ix], true);
       const ok = parseTiltEvents(r.logs).find((e) => e.kind === "OK");
       report(
         r,
         `${label} : accepté`,
-        ok ? `Levier après l'ordre ${lev(Number(ok.fields.lev_x100))} (max ${lev(Number(ok.fields.limit_lev_x100))}), perte du jour ${pctBps(Number(ok.fields.loss_bps))}.` : undefined,
+        ok
+          ? `Levier après l'ordre ${lev(Number(ok.fields.lev_x100))} (max ${lev(Number(ok.fields.limit_lev_x100))}), perte du jour ${pctBps(Number(ok.fields.loss_bps))}. ${feeNote(routed)}`
+          : undefined,
       );
     });
 
@@ -228,11 +230,10 @@ export function useTilt() {
       const side = pos.size > 0 ? Side.Ask : Side.Bid;
       const lots = baseToLots(pos.market, Math.abs(pos.size));
       const worst = side === Side.Ask ? p * 0.97 : p * 1.03;
-      const r = await send(
-        [setComputeUnitLimitIx(1_000_000), placeMarketOrderIx(wallet, accts.t, cfg.env, pos.market, marketOrder(pos.market, side, lots, worst, true))],
-        true,
-      );
-      report(r, `Position ${pos.market.symbol} fermée`, "Réduire le risque est toujours permis, même verrouillé.");
+      if (!rpc) return;
+      const routed = await routeOrder(rpc, wallet, accts.t, cfg.env, pos.market, marketOrder(pos.market, side, lots, worst, true), cfg.flightBuilder);
+      const r = await send([setComputeUnitLimitIx(1_000_000), routed.ix], true);
+      report(r, `Position ${pos.market.symbol} fermée`, `Réduire le risque est toujours permis, même verrouillé. ${feeNote(routed)}`);
     });
 
   const withdrawAll = () =>
@@ -337,3 +338,10 @@ export function useTilt() {
 }
 
 export type Tilt = ReturnType<typeof useTilt>;
+
+/** Tilt's revenue, said in the journal: a 1 bp builder fee via Phoenix Flight. */
+function feeNote(r: { viaFlight: boolean; reason?: string }): string {
+  if (r.viaFlight) return "Frais Tilt : 1 pb, via Phoenix Flight.";
+  if (r.reason === "deposit-cooldown") return "Sans frais Tilt : juste après un dépôt, Phoenix bloque le prélèvement Flight (~150 slots).";
+  return "";
+}

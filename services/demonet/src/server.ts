@@ -10,6 +10,7 @@ export type ServerConfig = {
   publicWsUrl: string;
   daySecs: number;
   minLoosenDelaySecs: number;
+  flightBuilder?: DemoConfig["flightBuilder"];
 };
 
 /** Fixed-window rate limiter. */
@@ -44,6 +45,7 @@ export function demoConfig(c: ServerConfig): DemoConfig {
     mints: MINTS,
     ember: EMBER,
     markets: MARKETS,
+    flightBuilder: c.flightBuilder,
   };
 }
 

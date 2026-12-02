@@ -17,6 +17,8 @@ import {
   parseTiltEvents,
   placeMarketOrderIx,
   previewOrder,
+  routeOrder,
+  viewMargin,
   priceToTicks,
   quoteOrder,
   viewFunding,
@@ -153,7 +155,7 @@ const directWhy = explainFailure(direct.logs);
 check("direct Phoenix order refused (only Tilt's PDA can trade)", !direct.ok && directWhy.by === "phoenix" && /wallet/.test(directWhy.title), `${directWhy.title} — ${link(direct)}`);
 
 // 6. Closing is always allowed.
-const close = await chain.send(order(Side.Ask, lots4x, p * 0.98, true), hugo);
+const close = await chain.send(order(Side.Ask, lots4x / 2n, p * 0.98, true), hugo); // half now, half through Flight below
 const closeEv = parseTiltEvents(close.logs).find((e) => e.kind === "OK");
 check("reduce-only close accepted while locked", close.ok && closeEv?.fields.reduced === "1", link(close));
 
@@ -168,6 +170,25 @@ for (let i = 0; i < 20; i++) {
   await sleep(15_000);
 }
 check("withdraw 500 USDC to Hugo's wallet", !!wd?.ok, wd ? link(wd) : "");
+
+// 8. Tilt's revenue: once the deposit cooldown is over (the withdrawal proves it), orders go
+// through Flight with a 1 bp builder fee. Closing the other half, still allowed while locked.
+if (cfg.flightBuilder) {
+  const builder = cfg.flightBuilder;
+  const before = (await viewMargin(rpc, cfg.env, builder.traderAccount, hugo.address)).collateralQuoteLots;
+  const px = (await prices()).SOL;
+  const routed = await routeOrder(rpc, hugo, t, cfg.env, sol, marketOrder(sol, Side.Ask, lots4x, px * 0.98, true), builder);
+  const viaFlight = await chain.send([setComputeUnitLimitIx(1_000_000), routed.ix], hugo);
+  const after = (await viewMargin(rpc, cfg.env, builder.traderAccount, hugo.address)).collateralQuoteLots;
+  const fee = Number(after - before) / 1e6;
+  check(
+    "close routed through Flight, 1 bp builder fee paid to Tilt",
+    routed.viaFlight && viaFlight.ok && fee > 0,
+    `${routed.viaFlight ? "via Flight" : `direct (${routed.reason})`}, fee ${fee.toFixed(4)} $ — ${link(viaFlight)}`,
+  );
+} else {
+  check("demo config exposes Tilt's Flight builder", false);
+}
 
 // Leave the market where we found it.
 await api("/price", { symbol: "SOL", pct: Number(((1 / (1 - 0.012) - 1) * 100).toFixed(4)) });

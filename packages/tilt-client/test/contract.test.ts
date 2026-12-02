@@ -13,6 +13,7 @@ import {
   initMandateIx,
   parseTiltEvents,
   placeMarketOrderIx,
+  placeMarketOrderViaFlightIx,
   tiltAccounts,
   updateLimitsIx,
   withdrawIx,
@@ -67,6 +68,14 @@ function orderFromFixture(name: string) {
 }
 
 describe("Tilt contract (Rust ↔ TS)", () => {
+  test("an order routed through Flight carries the 5 builder accounts", async () => {
+    const t = await tiltAccounts(owner, phxMint);
+    const o = orderFromFixture("place_market_order_bid_via_flight");
+    const builder = { authority: address(contract.flightBuilder.authority), traderAccount: address(contract.flightBuilder.traderAccount) };
+    const ix = await placeMarketOrderViaFlightIx(ownerSigner, t, env, market, { ...o, side: Side.Bid, clientOrderId: 42n }, builder);
+    expectSame("place_market_order_bid_via_flight", ix);
+  });
+
   test("program id and derived addresses", async () => {
     expect(TILT_PROGRAM_ID).toBe(contract.programId);
     const t = await tiltAccounts(owner, phxMint);

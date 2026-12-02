@@ -15,7 +15,16 @@ import {
 } from "@ellipsis-labs/rise";
 import { AccountRole, type Address, type Instruction, type TransactionSigner, generateKeyPairSigner, getAddressEncoder } from "@solana/kit";
 import { type MarketOrder, Writer } from "./codec.ts";
-import { HAWKEYE_PROGRAM_ID, PHOENIX_PROGRAM_ID, type PhoenixEnv, SYSTEM_PROGRAM_ID, type TiltAccounts, placeMarketOrderIx } from "./ixs.ts";
+import {
+  type FlightBuilder,
+  HAWKEYE_PROGRAM_ID,
+  PHOENIX_PROGRAM_ID,
+  type PhoenixEnv,
+  SYSTEM_PROGRAM_ID,
+  type TiltAccounts,
+  placeMarketOrderIx,
+  placeMarketOrderViaFlightIx,
+} from "./ixs.ts";
 import { type Explained, explainFailure, parseTiltEvents } from "./logs.ts";
 import { type DemoMarket, QUOTE_DECIMALS, lotsToBase, ticksToPrice } from "./market.ts";
 import type { TiltRpc } from "./views.ts";
@@ -221,4 +230,30 @@ export async function previewOrder(
     reduced: ev?.fields.reduced === "1",
     liquidationUsd,
   };
+}
+
+export type Routed = { ix: Instruction; viaFlight: boolean; reason?: "no-builder" | "deposit-cooldown" };
+
+/**
+ * Route an order through Flight (Tilt's builder fee) when possible. Right after a
+ * deposit Phoenix blocks Flight's fee transfer (~150 slots): then the order goes
+ * straight to Phoenix, without fee, rather than failing.
+ */
+export async function routeOrder(
+  rpc: TiltRpc,
+  owner: TransactionSigner,
+  t: TiltAccounts,
+  env: PhoenixEnv,
+  market: DemoMarket,
+  order: MarketOrder,
+  builder: FlightBuilder | undefined,
+): Promise<Routed> {
+  const direct = placeMarketOrderIx(owner, t, env, market, order);
+  if (!builder) return { ix: direct, viaFlight: false, reason: "no-builder" };
+  const flight = await placeMarketOrderViaFlightIx(owner, t, env, market, order, builder);
+  const sim = await simulate(rpc, flight, [], owner.address);
+  if (!sim.ok && sim.logs.some((l) => l.includes("WithdrawDepositCooldownActive"))) {
+    return { ix: direct, viaFlight: false, reason: "deposit-cooldown" };
+  }
+  return { ix: flight, viaFlight: true };
 }

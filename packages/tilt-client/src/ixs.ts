@@ -242,3 +242,48 @@ export function directPhoenixOrderIx(
 
 /** Compute budget for a guarded order (measured: ~138k CU with 1 market; 4 markets stay < 400k). */
 export const ORDER_COMPUTE_UNITS = 600_000;
+
+// ---------- Flight (builder fee): Tilt's revenue ----------
+
+export const FLIGHT_PROGRAM_ID: Address = address("F1ightu9cujFYo34k9CabifLrJT8qzfDVM2Q7BqhJn2W");
+
+export type FlightBuilder = { authority: Address; traderAccount: Address };
+
+export async function flightGlobalState(): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({
+    programAddress: FLIGHT_PROGRAM_ID,
+    seeds: [getAddressEncoder().encode(PHOENIX_PROGRAM_ID), enc.encode("global_state")],
+  });
+  return a;
+}
+
+export async function flightBuilderState(authority: Address): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({
+    programAddress: FLIGHT_PROGRAM_ID,
+    seeds: [getAddressEncoder().encode(PHOENIX_PROGRAM_ID), getAddressEncoder().encode(authority), enc.encode("builder_state")],
+  });
+  return a;
+}
+
+/** The same Tilt order, routed through Flight: the builder fee goes to `builder`. */
+export async function placeMarketOrderViaFlightIx(
+  owner: TransactionSigner,
+  t: TiltAccounts,
+  env: PhoenixEnv,
+  market: MarketAccounts,
+  order: MarketOrder,
+  builder: FlightBuilder,
+): Promise<Instruction> {
+  const base = placeMarketOrderIx(owner, t, env, market, order);
+  return {
+    ...base,
+    accounts: [
+      ...(base.accounts ?? []),
+      ro(FLIGHT_PROGRAM_ID),
+      ro(builder.authority),
+      w(builder.traderAccount),
+      ro(await flightGlobalState()),
+      ro(await flightBuilderState(builder.authority)),
+    ],
+  };
+}

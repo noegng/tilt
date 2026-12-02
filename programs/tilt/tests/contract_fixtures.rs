@@ -62,8 +62,22 @@ fn write_contract_fixtures() {
             "place_market_order_ask_reduce_only",
             &order_ix(&c, &t, t.owner, "SOL", Side::Ask, 20, 140.0, OrderFlags::ReduceOnly)[1],
         ),
+        ix_json("place_market_order_bid_via_flight", &{
+            let b = c.actor("splineTrader");
+            let authority = phoenix_rise_litesvm_test::parse_pubkey(&b.pubkey).unwrap();
+            let mut ix = order_ix(&c, &t, t.owner, "SOL", Side::Bid, 20, 160.0, OrderFlags::None)[1].clone();
+            ix.accounts.extend([
+                solana_instruction::AccountMeta::new_readonly(phoenix_rise::ix::flight::FLIGHT_PROGRAM_ID, false),
+                solana_instruction::AccountMeta::new_readonly(authority, false),
+                solana_instruction::AccountMeta::new(phoenix_rise_litesvm_test::parse_pubkey(&b.trader_account).unwrap(), false),
+                solana_instruction::AccountMeta::new_readonly(phoenix_rise::ix::flight::get_flight_global_state_address().unwrap(), false),
+                solana_instruction::AccountMeta::new_readonly(phoenix_rise::ix::flight::get_flight_builder_state_address(&authority).unwrap(), false),
+            ]);
+            ix
+        }),
     ]
     .join(",\n    ");
+    let builder = c.actor("splineTrader");
 
     let m = mandate(&c, &t);
     let data = c.account_data(&t.mandate);
@@ -93,6 +107,7 @@ fn write_contract_fixtures() {
       "pendingEffectiveAt": {pea}, "dayIndex": {di}, "dayStartEquity": {dse}, "dayNetFlows": {dnf}, "createdAt": {ca}
     }}
   }},
+  "flightBuilder": {{ "authority": "{bauth}", "traderAccount": "{btrader}" }},
   "logs": {{ "ok": {ok}, "refused": {refused} }},
   "instructions": [
     {examples}
@@ -100,6 +115,8 @@ fn write_contract_fixtures() {
 }}
 "#,
         program = program_id(),
+        bauth = builder.pubkey,
+        btrader = builder.trader_account,
         day = tilt::rules::DAY_SECS,
         t1 = tag(tags::INIT_MANDATE),
         t2 = tag(tags::DEPOSIT),
