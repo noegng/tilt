@@ -378,7 +378,7 @@ input[type="range"] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@media (max-width: 1250px) {
+@media (max-width: 1400px) {
   .kpis {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -445,6 +445,7 @@ input[type="range"] {
   border-bottom: 1px solid var(--line);
 }
 .table td {
+  white-space: nowrap;
   padding: 7px 6px;
   border-bottom: 1px solid var(--line);
 }
@@ -587,4 +588,14 @@ input[type="range"] {
 }
 .wallet-line {
   line-height: 1.5;
+}
+.table-wrap {
+  overflow-x: auto;
+  margin: 0 -4px;
+}
+.demo-market strong {
+  white-space: nowrap;
+}
+.demo-market {
+  flex-wrap: wrap;
 }

@@ -1,6 +1,6 @@
 import { Side } from "@tilt/client";
 import { useState } from "react";
-import { lev, pctBps, price, usd } from "../lib/format.ts";
+import { lev, pctBps, price, qty, usd } from "../lib/format.ts";
 import type { Tilt } from "../useTilt.ts";
 
 const MULTIPLES = [1, 3, 5, 10, 20];
@@ -75,7 +75,7 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
         <h3>Avant de cliquer</h3>
         <ul>
           <li>
-            Taille : <strong>{usd(notional, 0)}</strong> ≈ {p ? (notional / p).toFixed(market.baseLotDecimals) : "—"} {symbol}, prix limite {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1 %)
+            Taille : <strong>{usd(notional, 0)}</strong> ≈ {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol}, prix limite {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1 %)
           </li>
           <li>
             Levier après l'ordre : <strong className={levAfter > m.active.maxLeverageX100 && increases ? "bad" : ""}>{lev(levAfter)}</strong> · ton mandat :{" "}

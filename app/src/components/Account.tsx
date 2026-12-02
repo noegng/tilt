@@ -14,11 +14,11 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
       <div className="kpis">
         <div>
           <span className="muted">Équité</span>
-          <strong className="num">{usd(s.equityUsd)}</strong>
+          <strong className="num">{usd(s.equityUsd, Math.abs(s.equityUsd) >= 100 ? 0 : 2)}</strong>
         </div>
         <div>
           <span className="muted">PnL latent</span>
-          <strong className={`num ${s.pnlUsd < 0 ? "bad" : s.pnlUsd > 0 ? "good" : ""}`}>{usd(s.pnlUsd)}</strong>
+          <strong className={`num ${s.pnlUsd < 0 ? "bad" : s.pnlUsd > 0 ? "good" : ""}`}>{usd(s.pnlUsd, Math.abs(s.pnlUsd) >= 100 ? 0 : 2)}</strong>
         </div>
         <div>
           <span className="muted">Exposition</span>
@@ -37,9 +37,11 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
         <button className="ghost" disabled={!!tilt.busy || s.withdrawableUsd <= 0} onClick={tilt.actions.withdrawAll}>
           {tilt.busy === "withdraw" ? "Retrait…" : "Retirer vers mon wallet"}
         </button>
+      </div>
+      <div className="row">
         <input className="num-input" type="number" min={10} step={50} value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
         <button className="ghost" disabled={!!tilt.busy || amount <= 0 || amount > s.walletUsdc} onClick={() => tilt.actions.deposit(amount)}>
-          {tilt.busy === "deposit" ? "Dépôt…" : "Déposer"}
+          {tilt.busy === "deposit" ? "Dépôt…" : "Déposer (USDC)"}
         </button>
       </div>
       <p className="fine">Tilt ne bloque jamais ton argent, seulement ta prise de risque. Phoenix garde un dépôt ~150 slots avant de le laisser ressortir.</p>
@@ -60,6 +62,7 @@ export function Positions({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card">
       <h2>Positions</h2>
+      <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
@@ -78,7 +81,7 @@ export function Positions({ tilt }: { tilt: Tilt }) {
               <td>
                 <span className={`side ${p.size > 0 ? "long" : "short"}`}>{p.size > 0 ? "Long" : "Short"}</span> {p.market.symbol}
               </td>
-              <td className="num">{qty(Math.abs(p.size))}</td>
+              <td className="num">{qty(Math.abs(p.size), p.market.baseLotDecimals)}</td>
               <td className="num">{price(p.entryUsd)}</td>
               <td className="num">{price(p.markUsd)}</td>
               <td className={`num ${p.pnlUsd < 0 ? "bad" : "good"}`}>{usd(p.pnlUsd)}</td>
@@ -92,6 +95,7 @@ export function Positions({ tilt }: { tilt: Tilt }) {
           ))}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }

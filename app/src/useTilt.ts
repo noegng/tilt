@@ -69,6 +69,12 @@ export function useTilt() {
     (async () => {
       try {
         const c = await api.config();
+        // The demo market first.
+        const rank = (sym: string) => {
+          const i = ["SOL", "BTC", "ETH"].indexOf(sym);
+          return i < 0 ? 99 : i;
+        };
+        c.markets = [...c.markets].sort((a, b) => rank(a.symbol) - rank(b.symbol));
         const w = await demoWallet();
         const t = await tiltAccounts(w.address, c.mints.phoenix);
         const ownerUsdc = await associatedTokenAddress(w.address, c.mints.usdc);
@@ -158,7 +164,7 @@ export function useTilt() {
         log({ kind: "ok", title: okTitle, detail: okDetail, signature: r.signature });
         return;
       }
-      const why = explainFailure(r.logs);
+      const why = explainFailure(r.logs, { formatTime: clock });
       log({
         kind: why.by === "unknown" && !r.landed ? "error" : "refused",
         title: why.title,

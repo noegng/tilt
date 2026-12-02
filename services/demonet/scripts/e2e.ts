@@ -7,6 +7,7 @@ import {
   type DemoConfig,
   Side,
   decodeMandate,
+  directPhoenixOrderIx,
   depositIx,
   emberDepositIx,
   explainFailure,
@@ -91,6 +92,12 @@ const lev = await chain.send(order(Side.Bid, lots2x, p * 1.01), hugo, { skipPref
 const levWhy = explainFailure(lev.logs);
 check("order over 5x refused on-chain (6001)", !lev.ok && levWhy.code === 6001, `${levWhy.title} — ${link(lev)}`);
 
+// 4b. A 20x: beyond Phoenix's own margin too, but the refusal is Tilt's, with its reason.
+const lots20x = BigInt(Math.floor(((20_000 / p) * 10 ** sol.baseLotDecimals)));
+const big = await chain.send(order(Side.Bid, lots20x, p * 1.01), hugo, { skipPreflight: true });
+const bigWhy = explainFailure(big.logs);
+check("20x refused by Tilt (6001), not by Phoenix's margin", !big.ok && bigWhy.code === 6001, `${bigWhy.title} — ${link(big)}`);
+
 // 5. SOL drops: the day's loss passes 3 % → any new risk is refused (6002).
 const moved = await api<{ priceUsd: number }>("/price", { symbol: "SOL", pct: -1.2 });
 p = moved.priceUsd;
@@ -98,6 +105,20 @@ const small = BigInt(Math.max(1, Math.floor(((50 / p) * 10 ** sol.baseLotDecimal
 const loss = await chain.send(order(Side.Bid, small, p * 1.01), hugo, { skipPreflight: true });
 const lossWhy = explainFailure(loss.logs);
 check("after the drop, new risk refused (6002)", !loss.ok && lossWhy.code === 6002, `${lossWhy.title} — ${lossWhy.detail} — ${link(loss)}`);
+
+// 5b. The revenge 20x on a locked day: Tilt's reason again.
+const revenge = await chain.send(order(Side.Bid, lots20x, p * 1.01), hugo, { skipPreflight: true });
+const revengeWhy = explainFailure(revenge.logs);
+check("revenge 20x refused for the day's loss (6002)", !revenge.ok && revengeWhy.code === 6002, link(revenge));
+
+// 5c. Bypass: Hugo signs the order himself, straight to Phoenix, on his Tilt account.
+const direct = await chain.send(
+  [setComputeUnitLimitIx(600_000), directPhoenixOrderIx(hugo, t, cfg.env, sol, marketOrder(sol, Side.Bid, lots2x, p * 1.01))],
+  hugo,
+  { skipPreflight: true },
+);
+const directWhy = explainFailure(direct.logs);
+check("direct Phoenix order refused (only Tilt's PDA can trade)", !direct.ok && directWhy.by === "phoenix" && /wallet/.test(directWhy.title), `${directWhy.title} — ${link(direct)}`);
 
 // 6. Closing is always allowed.
 const close = await chain.send(order(Side.Ask, lots4x, p * 0.98, true), hugo);

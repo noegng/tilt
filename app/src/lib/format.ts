@@ -4,7 +4,8 @@ export const usd = (x: number, d = 2) => `${nf(d).format(x)} $`;
 export const price = (x: number) => usd(x, x >= 1_000 ? 0 : x >= 10 ? 2 : 4);
 export const pctBps = (bps: number) => `${nf(2).format(bps / 100)} %`;
 export const lev = (x100: number) => `${nf(1).format(x100 / 100)}x`;
-export const qty = (x: number) => nf(x >= 100 ? 2 : 4).format(x);
+export const qty = (x: number, maxDecimals = 4) =>
+  new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: maxDecimals }).format(x);
 export const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 export function clock(unix: number): string {

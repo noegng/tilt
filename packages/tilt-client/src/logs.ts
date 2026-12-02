@@ -62,7 +62,13 @@ const PHOENIX_ERRORS: Record<string, { title: string; detail: string }> = {
   },
 };
 
-export function explainFailure(logs: readonly string[]): Explained {
+export type ExplainOptions = {
+  /** how to show the reopening time (default: HH:MM UTC) */
+  formatTime?: (unix: number) => string;
+};
+
+export function explainFailure(logs: readonly string[], opts: ExplainOptions = {}): Explained {
+  const fmtTime = opts.formatTime ?? hhmmUtc;
   if (logs.some((l) => l.includes("Incorrect authority provided"))) {
     return {
       by: "phoenix",
@@ -79,7 +85,7 @@ export function explainFailure(logs: readonly string[]): Explained {
         by: "tilt",
         code,
         title: `Perte du jour ${pct(Number(f.loss_bps))} ≥ ${pct(Number(f.limit_bps))}`,
-        detail: `Ton mandat bloque toute nouvelle prise de risque jusqu'à ${hhmmUtc(Number(f.reopen))}. Fermer reste possible.`,
+        detail: `Ton mandat bloque toute nouvelle prise de risque jusqu'à ${fmtTime(Number(f.reopen))}. Fermer reste possible.`,
       };
     }
     if (code === 6001) {
