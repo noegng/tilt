@@ -1,0 +1,57 @@
+//! Instruction arguments (Borsh). `MarketOrderCpiParams` is taken from the
+//! Rise example program (Ellipsis Labs, MIT).
+
+use borsh::{BorshDeserialize, BorshSerialize};
+use phoenix_rise::ix::types::{OrderFlags, SelfTradeBehavior, Side};
+
+use crate::state::Limits;
+
+#[derive(Debug, Clone, BorshDeserialize, BorshSerialize)]
+pub struct MarketOrderCpiParams {
+    pub side: Side,
+    pub price_in_ticks: Option<u64>,
+    pub num_base_lots: u64,
+    pub num_quote_lots: Option<u64>,
+    pub min_base_lots_to_fill: u64,
+    pub min_quote_lots_to_fill: u64,
+    pub self_trade_behavior: SelfTradeBehavior,
+    pub match_limit: Option<u64>,
+    pub client_order_id: u128,
+    pub last_valid_slot: Option<u64>,
+    pub order_flags: OrderFlags,
+    pub cancel_existing: bool,
+    pub global_trader_index_count: u8,
+    pub active_trader_buffer_count: u8,
+}
+
+#[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
+pub struct InitMandateArgs {
+    pub limits: Limits,
+}
+
+#[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
+pub struct FlowArgs {
+    /// Phoenix collateral atoms (= quote lots).
+    pub amount: u64,
+    pub global_trader_index_count: u8,
+    pub active_trader_buffer_count: u8,
+}
+
+#[derive(Debug, Clone, BorshDeserialize, BorshSerialize)]
+pub struct PlaceOrderArgs {
+    pub order: MarketOrderCpiParams,
+}
+
+#[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
+pub struct UpdateLimitsArgs {
+    pub limits: Limits,
+}
+
+/// Anchor-style instruction tags: sha256("global:<name>")[..8].
+pub mod tags {
+    pub const INIT_MANDATE: &str = "global:init_mandate";
+    pub const DEPOSIT: &str = "global:deposit";
+    pub const PLACE_MARKET_ORDER: &str = "global:place_market_order";
+    pub const WITHDRAW: &str = "global:withdraw";
+    pub const UPDATE_LIMITS: &str = "global:update_limits";
+}

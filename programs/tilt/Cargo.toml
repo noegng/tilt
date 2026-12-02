@@ -1,0 +1,41 @@
+[package]
+edition      = "2024"
+name         = "tilt"
+publish      = false
+rust-version = "1.89.0"
+version      = "0.1.0"
+license      = "MIT"
+description  = "Tilt: a self-imposed, on-chain risk mandate for Phoenix perps"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+# Demo network only: 1 day = 10 minutes, minimum loosen delay = 60 s.
+demo-clock = []
+
+[dependencies]
+borsh = { version = "1.7", features = ["derive"] }
+phoenix-rise = { version = "=0.14.0", default-features = false, features = ["cpi"] }
+pinocchio = "0.9.3"
+pinocchio-pubkey = "0.3.0"
+solana-pubkey = { version = "4.2", features = ["curve25519"] }
+# Pins inherited from the Rise example program (platform-tools compatibility).
+indexmap = "=2.14.2"
+proc-macro-crate = "=3.4.0"
+toml_parser = "=1.0.6"
+zeroize = "=1.8.2"
+
+[dev-dependencies]
+base64 = "0.22"
+phoenix-rise = { version = "=0.14.0", default-features = false, features = ["core"] }
+phoenix-rise-litesvm-test = "=0.14.0"
+solana-clock = "3.1"
+solana-compute-budget-interface = "3.0"
+solana-instruction = { version = "3.4", default-features = false, features = ["std"] }
+solana-pubkey = { version = "4.2", features = ["curve25519"] }
+
+[lints.rust.unexpected_cfgs]
+check-cfg = ['cfg(target_os, values("solana"))']
+level     = "allow"

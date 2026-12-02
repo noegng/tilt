@@ -1,0 +1,340 @@
+//! The five instructions. Only `owner` ever authorizes anything: no admin key.
+
+use pinocchio::account_info::AccountInfo;
+use pinocchio::instruction::{Seed, Signer};
+use pinocchio::program_error::ProgramError;
+use pinocchio::pubkey::{create_program_address, find_program_address};
+use pinocchio::sysvars::Sysvar;
+use pinocchio::sysvars::clock::Clock;
+use pinocchio::{ProgramResult, msg};
+
+use phoenix_rise::ix;
+use phoenix_rise::ix::types::OrderFlags;
+
+use crate::cpi::{
+    HawkeyeAccounts, PhoenixCommon, check_program_id, create_pda_account, dynamic_tail,
+    orderbook_asset_id, phoenix_deposit, phoenix_id, phoenix_market_order, phoenix_withdraw,
+    snapshot, token_account_owner_amount, token_transfer,
+};
+use crate::error::TiltError;
+use crate::params::{FlowArgs, InitMandateArgs, PlaceOrderArgs, UpdateLimitsArgs};
+use crate::rules::{self, Verdict};
+use crate::state::{MANDATE_DISCRIMINATOR, MANDATE_VERSION, Mandate};
+
+pub const GUARD_SEED: &[u8] = b"tilt";
+pub const MANDATE_SEED: &[u8] = b"mandate";
+pub const PHOENIX_TRADER_SEED: &[u8] = b"trader";
+/// Phoenix trader PDA schema [pda_index, subaccount_index]: Tilt only uses (0, 0).
+pub const TRADER_SCHEMA: [u8; 2] = [0, 0];
+
+fn now() -> Result<i64, ProgramError> {
+    Ok(Clock::get()?.unix_timestamp)
+}
+
+/// Verified mandate context: owner signed, mandate/guard/trader account are the owner's.
+struct Loaded {
+    mandate: Mandate,
+}
+
+fn load(
+    owner: &AccountInfo,
+    mandate_acc: &AccountInfo,
+    guard: Option<&AccountInfo>,
+    trader_account: Option<&AccountInfo>,
+) -> Result<Loaded, ProgramError> {
+    if !owner.is_signer() {
+        msg!("tilt: owner must sign");
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if !mandate_acc.is_owned_by(&crate::ID) || !mandate_acc.is_writable() {
+        return Err(TiltError::InvalidMandate.into());
+    }
+    let m = {
+        let data = mandate_acc.try_borrow_data()?;
+        Mandate::decode(&data).ok_or(TiltError::InvalidMandate)?
+    };
+    if &m.owner != owner.key() {
+        msg!("tilt: mandate belongs to someone else");
+        return Err(TiltError::InvalidMandate.into());
+    }
+    let expected_mandate =
+        create_program_address(&[MANDATE_SEED, owner.key(), &[m.mandate_bump]], &crate::ID)?;
+    if &expected_mandate != mandate_acc.key() {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if let Some(guard) = guard {
+        let expected_guard =
+            create_program_address(&[GUARD_SEED, owner.key(), &[m.guard_bump]], &crate::ID)?;
+        if &expected_guard != guard.key() {
+            msg!("tilt: guard is not PDA(tilt, owner)");
+            return Err(ProgramError::InvalidSeeds);
+        }
+        if let Some(trader) = trader_account {
+            let (expected_trader, _) = find_program_address(
+                &[PHOENIX_TRADER_SEED, guard.key(), &TRADER_SCHEMA],
+                &phoenix_id(),
+            );
+            if &expected_trader != trader.key() {
+                msg!("tilt: trader account is not the guard's Phoenix account (0, 0)");
+                return Err(ProgramError::InvalidSeeds);
+            }
+        }
+    }
+    Ok(Loaded { mandate: m })
+}
+
+fn save(mandate_acc: &AccountInfo, m: &Mandate) -> ProgramResult {
+    let mut data = mandate_acc.try_borrow_mut_data()?;
+    m.encode_into(&mut data).ok_or(ProgramError::AccountDataTooSmall)?;
+    Ok(())
+}
+
+// ---------------- init_mandate ----------------
+/// Accounts: owner (signer, writable, pays rent), mandate (writable), system_program.
+pub fn init_mandate(accounts: &[AccountInfo], args: &InitMandateArgs) -> ProgramResult {
+    let [owner, mandate_acc, system_program] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    if !owner.is_signer() {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    if system_program.key() != &crate::cpi::SYSTEM_PROGRAM_ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    rules::validate_limits(&args.limits)?;
+    let (mandate_key, mandate_bump) = find_program_address(&[MANDATE_SEED, owner.key()], &crate::ID);
+    if &mandate_key != mandate_acc.key() {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if mandate_acc.is_owned_by(&crate::ID) {
+        return Err(ProgramError::AccountAlreadyInitialized);
+    }
+    let (_, guard_bump) = find_program_address(&[GUARD_SEED, owner.key()], &crate::ID);
+
+    let bump = [mandate_bump];
+    let seeds = [Seed::from(MANDATE_SEED), Seed::from(owner.key().as_ref()), Seed::from(&bump)];
+    create_pda_account(owner, mandate_acc, Mandate::ACCOUNT_LEN, &crate::ID, &[Signer::from(&seeds)])?;
+
+    let mut m = Mandate {
+        discriminator: MANDATE_DISCRIMINATOR,
+        version: MANDATE_VERSION,
+        guard_bump,
+        mandate_bump,
+        owner: *owner.key(),
+        active: args.limits,
+        day_index: -1,
+        created_at: now()?,
+        ..Default::default()
+    };
+    rules::track_markets(&mut m, &args.limits)?;
+    save(mandate_acc, &m)?;
+    let l = &args.limits;
+    msg!(&format!(
+        "TILT|v1|INIT|limit_lev_x100={}|limit_loss_bps={}|delay_secs={}|day_secs={}",
+        l.max_leverage_x100,
+        l.max_daily_loss_bps,
+        l.loosen_delay_secs,
+        rules::DAY_SECS
+    ));
+    Ok(())
+}
+
+// ---------------- deposit ----------------
+/// Accounts: phoenix, log_authority, global_config (w), owner (s), mandate (w), guard,
+/// owner_token (w), guard_token (w), trader_account (w), global_vault (w), token_program,
+/// [global_trader_index..], [active_trader_buffer..]
+pub fn deposit(accounts: &[AccountInfo], args: &FlowArgs) -> ProgramResult {
+    const FIXED: usize = 11;
+    let (gti, atb) = dynamic_tail(
+        accounts,
+        FIXED,
+        args.global_trader_index_count,
+        args.active_trader_buffer_count,
+    )?;
+    let [phoenix, log_authority, global_config, owner, mandate_acc, guard, owner_token, guard_token, trader_account, global_vault, token_program] =
+        &accounts[..FIXED]
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_program_id(phoenix, &ix::PHOENIX_PROGRAM_ID, "Phoenix")?;
+    check_program_id(token_program, &ix::constants::SPL_TOKEN_PROGRAM_ID, "SPL Token")?;
+    let Loaded { mut mandate } = load(owner, mandate_acc, Some(guard), Some(trader_account))?;
+    let (guard_token_owner, _) = token_account_owner_amount(guard_token)?;
+    if &guard_token_owner != guard.key() {
+        return Err(ProgramError::InvalidAccountData);
+    }
+
+    token_transfer(token_program, owner_token, guard_token, owner, args.amount, &[])?;
+    let bump = [mandate.guard_bump];
+    let seeds = [Seed::from(GUARD_SEED), Seed::from(owner.key().as_ref()), Seed::from(&bump)];
+    let common = PhoenixCommon { phoenix, log_authority, global_config, guard, trader_account, gti, atb };
+    phoenix_deposit(&common, guard_token, global_vault, token_program, args.amount, &[Signer::from(&seeds)])?;
+
+    rules::record_flow(&mut mandate, now()?, args.amount.min(i64::MAX as u64) as i64);
+    save(mandate_acc, &mandate)?;
+    msg!(&format!("TILT|v1|DEPOSIT|amount={}", args.amount));
+    Ok(())
+}
+
+// ---------------- withdraw ----------------
+/// Accounts: phoenix, log_authority, global_config (w), owner (s), mandate (w), guard,
+/// trader_account (w), perp_asset_map (w), global_vault (w), guard_token (w), owner_token (w),
+/// token_program, withdraw_queue (w), [global_trader_index..], [active_trader_buffer..]
+pub fn withdraw(accounts: &[AccountInfo], args: &FlowArgs) -> ProgramResult {
+    const FIXED: usize = 13;
+    let (gti, atb) = dynamic_tail(
+        accounts,
+        FIXED,
+        args.global_trader_index_count,
+        args.active_trader_buffer_count,
+    )?;
+    let [phoenix, log_authority, global_config, owner, mandate_acc, guard, trader_account, perp_asset_map, global_vault, guard_token, owner_token, token_program, withdraw_queue] =
+        &accounts[..FIXED]
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_program_id(phoenix, &ix::PHOENIX_PROGRAM_ID, "Phoenix")?;
+    check_program_id(token_program, &ix::constants::SPL_TOKEN_PROGRAM_ID, "SPL Token")?;
+    let Loaded { mut mandate } = load(owner, mandate_acc, Some(guard), Some(trader_account))?;
+    // Funds may only ever leave to a token account owned by the mandate owner.
+    let (dest_owner, _) = token_account_owner_amount(owner_token)?;
+    if &dest_owner != owner.key() {
+        msg!("TILT|v1|REFUSED|code=6006|reason=destination_not_owner");
+        return Err(TiltError::WrongWithdrawDestination.into());
+    }
+    let (guard_token_owner, _) = token_account_owner_amount(guard_token)?;
+    if &guard_token_owner != guard.key() {
+        return Err(ProgramError::InvalidAccountData);
+    }
+
+    let bump = [mandate.guard_bump];
+    let seeds = [Seed::from(GUARD_SEED), Seed::from(owner.key().as_ref()), Seed::from(&bump)];
+    let signer = [Signer::from(&seeds)];
+    let common = PhoenixCommon { phoenix, log_authority, global_config, guard, trader_account, gti, atb };
+    phoenix_withdraw(
+        &common,
+        perp_asset_map,
+        global_vault,
+        guard_token,
+        token_program,
+        withdraw_queue,
+        args.amount,
+        &signer,
+    )?;
+    // Sweep everything the guard holds to the owner (normally exactly `amount`).
+    let (_, balance) = token_account_owner_amount(guard_token)?;
+    if balance > 0 {
+        token_transfer(token_program, guard_token, owner_token, guard, balance, &signer)?;
+    }
+    rules::record_flow(&mut mandate, now()?, -(balance.min(i64::MAX as u64) as i64));
+    save(mandate_acc, &mandate)?;
+    msg!(&format!("TILT|v1|WITHDRAW|amount={}|sent={}", args.amount, balance));
+    Ok(())
+}
+
+// ---------------- update_limits ----------------
+/// Accounts: owner (s), mandate (w).
+pub fn update_limits(accounts: &[AccountInfo], args: &UpdateLimitsArgs) -> ProgramResult {
+    let [owner, mandate_acc] = accounts else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    let Loaded { mut mandate } = load(owner, mandate_acc, None, None)?;
+    let t = now()?;
+    rules::update_limits(&mut mandate, &args.limits, t)?;
+    save(mandate_acc, &mandate)?;
+    let a = &mandate.active;
+    let p = &mandate.pending;
+    msg!(&format!(
+        "TILT|v1|LIMITS|active_lev_x100={}|active_loss_bps={}|active_delay_secs={}|pending_lev_x100={}|pending_loss_bps={}|pending_delay_secs={}|pending_at={}",
+        a.max_leverage_x100,
+        a.max_daily_loss_bps,
+        a.loosen_delay_secs,
+        p.max_leverage_x100,
+        p.max_daily_loss_bps,
+        p.loosen_delay_secs,
+        mandate.pending_effective_at
+    ));
+    Ok(())
+}
+
+// ---------------- place_market_order ----------------
+/// Accounts: phoenix, hawkeye, log_authority, global_config (w), owner (s), mandate (w), guard,
+/// trader_account (w), perp_asset_map (w), orderbook (w), spline_collection (w),
+/// [global_trader_index..], [active_trader_buffer..]
+pub fn place_market_order(accounts: &[AccountInfo], args: &PlaceOrderArgs) -> ProgramResult {
+    const FIXED: usize = 11;
+    let o = &args.order;
+    let (gti, atb) =
+        dynamic_tail(accounts, FIXED, o.global_trader_index_count, o.active_trader_buffer_count)?;
+    let [phoenix, hawkeye, log_authority, global_config, owner, mandate_acc, guard, trader_account, perp_asset_map, orderbook, spline] =
+        &accounts[..FIXED]
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_program_id(phoenix, &ix::PHOENIX_PROGRAM_ID, "Phoenix")?;
+    check_program_id(hawkeye, &ix::HAWKEYE_PROGRAM_ID, "Hawkeye")?;
+    let Loaded { mut mandate } = load(owner, mandate_acc, Some(guard), Some(trader_account))?;
+    let t = now()?;
+    rules::apply_pending(&mut mandate, t);
+
+    // 1. Market: only checked for orders that could add risk.
+    let reduce_only = matches!(o.order_flags, OrderFlags::ReduceOnly);
+    let asset_id = orderbook_asset_id(orderbook)?;
+    if !reduce_only && !mandate.active.allows(asset_id) {
+        msg!(&format!("TILT|v1|REFUSED|code=6003|asset_id={asset_id}"));
+        msg!("TILT REFUSED: market not in mandate");
+        return Err(TiltError::MarketNotAllowed.into());
+    }
+
+    // 2. Margin before the order, day roll.
+    let h = HawkeyeAccounts { hawkeye, phoenix, global_config, gti, atb, perp_asset_map, trader_account };
+    let tracked = mandate.tracked;
+    let tracked_ids = &tracked[..mandate.tracked_count as usize];
+    let pre = snapshot(&h, tracked_ids)?;
+    rules::roll_day(&mut mandate, t, pre.equity);
+
+    // 3. The order, signed by the guard PDA.
+    let bump = [mandate.guard_bump];
+    let seeds = [Seed::from(GUARD_SEED), Seed::from(owner.key().as_ref()), Seed::from(&bump)];
+    let common = PhoenixCommon { phoenix, log_authority, global_config, guard, trader_account, gti, atb };
+    phoenix_market_order(&common, perp_asset_map, orderbook, spline, o, &[Signer::from(&seeds)])?;
+
+    // 4. Margin after the order, in the same transaction: the verdict.
+    let post = snapshot(&h, tracked_ids)?;
+    match rules::evaluate(&mandate, &pre, &post) {
+        Verdict::Allowed { lev_x100, loss_bps, reduced } => {
+            save(mandate_acc, &mandate)?;
+            msg!(&format!(
+                "TILT|v1|OK|lev_x100={}|loss_bps={}|limit_lev_x100={}|limit_loss_bps={}|equity={}|notional={}|reduced={}",
+                lev_x100.min(9_999_999),
+                loss_bps,
+                mandate.active.max_leverage_x100,
+                mandate.active.max_daily_loss_bps,
+                post.equity,
+                post.notional,
+                reduced as u8
+            ));
+            Ok(())
+        }
+        Verdict::DailyLoss { loss_bps, limit_bps, reopen_at } => {
+            msg!(&format!(
+                "TILT|v1|REFUSED|code=6002|loss_bps={loss_bps}|limit_bps={limit_bps}|reopen={reopen_at}"
+            ));
+            msg!(&format!(
+                "TILT REFUSED: daily loss {loss_bps} bps >= {limit_bps} bps, reopens at {reopen_at}"
+            ));
+            Err(TiltError::DailyLossLocked.into())
+        }
+        Verdict::Leverage { lev_x100, limit_x100 } => {
+            msg!(&format!(
+                "TILT|v1|REFUSED|code=6001|lev_x100={}|limit_lev_x100={limit_x100}",
+                lev_x100.min(9_999_999)
+            ));
+            msg!(&format!(
+                "TILT REFUSED: leverage x100 {} > {limit_x100}",
+                lev_x100.min(9_999_999)
+            ));
+            Err(TiltError::LeverageAboveMandate.into())
+        }
+    }
+}

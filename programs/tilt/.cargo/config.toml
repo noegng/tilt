@@ -1,0 +1,5 @@
+# Integration tests run against the real Phoenix mainnet programs (fetched once
+# from mainnet-beta, read-only, cached 24 h in target/deploy/.cache).
+[env]
+PHOENIX_MAINNET_BPF_PROGRAMS = "1"
+PHOENIX_MAINNET_BPF_PROGRAM_CACHE_DIR = { value = "target/deploy/.cache", relative = true }
