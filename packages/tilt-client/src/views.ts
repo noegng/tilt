@@ -90,6 +90,8 @@ export type AccountSnapshot = {
   equityUsd: number;
   collateralUsd: number;
   pnlUsd: number;
+  /** what Phoenix lets Hugo withdraw right now */
+  withdrawableUsd: number;
   notionalUsd: number;
   /** Σ|position value| / equity, ×100 (same rule as the program) */
   leverageX100: number;
@@ -142,6 +144,7 @@ export async function readAccount(
     equityUsd: 0,
     collateralUsd: 0,
     pnlUsd: 0,
+    withdrawableUsd: 0,
     notionalUsd: 0,
     leverageX100: 0,
     dayLossBps: 0,
@@ -186,6 +189,7 @@ export async function readAccount(
     equityUsd: usd(equity),
     collateralUsd: usd(margin.collateralQuoteLots),
     pnlUsd: usd(margin.unrealizedPnlQuoteLots),
+    withdrawableUsd: usd(margin.withdrawableCollateralQuoteLots),
     notionalUsd: usd(notional),
     leverageX100: equity > 0n ? Number((notional * 100n) / equity) : notional > 0n ? 99_999 : 0,
     dayLossBps: mandate ? dayLossBps(mandate, equity, nowUnix, cfg.daySecs) : 0,

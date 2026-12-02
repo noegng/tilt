@@ -179,16 +179,24 @@ pub(crate) fn phoenix_market_order(
 }
 
 /// Asset id from a Phoenix orderbook header (owner and discriminator checked).
-pub(crate) fn orderbook_asset_id(orderbook: &AccountInfo) -> Result<u32, ProgramError> {
+/// Asset id and tick size (quote lots per base lot per tick), read from the
+/// Phoenix-owned orderbook header (owner and discriminant checked).
+pub(crate) fn orderbook_info(orderbook: &AccountInfo) -> Result<(u32, u64), ProgramError> {
     if !orderbook.is_owned_by(&phoenix_id()) {
         return Err(TiltError::InvalidOrderbook.into());
     }
     let data = orderbook.try_borrow_data()?;
-    let off = core::mem::offset_of!(OrderbookHeader, asset_id);
-    if data.len() < off + 4 || data[..8] != PhoenixAccount::Orderbook.discriminant() {
+    let id_off = core::mem::offset_of!(OrderbookHeader, asset_id);
+    let tick_off = core::mem::offset_of!(OrderbookHeader, tick_size_in_quote_lots_per_base_lot);
+    if data.len() < id_off.max(tick_off) + 8 || data[..8] != PhoenixAccount::Orderbook.discriminant() {
         return Err(TiltError::InvalidOrderbook.into());
     }
-    Ok(u32::from_le_bytes([data[off], data[off + 1], data[off + 2], data[off + 3]]))
+    let asset_id = u32::from_le_bytes(data[id_off..id_off + 4].try_into().unwrap());
+    let tick = u64::from_le_bytes(data[tick_off..tick_off + 8].try_into().unwrap());
+    if tick == 0 {
+        return Err(TiltError::InvalidOrderbook.into());
+    }
+    Ok((asset_id, tick))
 }
 
 // ---------- Hawkeye views ----------
@@ -224,7 +232,7 @@ fn view_margin(h: &HawkeyeAccounts) -> Result<ViewMarginReturn, ProgramError> {
 /// Hawkeye `ViewMarginForAsset` (no Rise CPI helper: built by hand).
 /// Accounts and data mirror `create_hawkeye_view_margin_for_asset_ix`.
 #[inline(never)]
-fn view_asset(h: &HawkeyeAccounts, asset_id: u32) -> Result<ViewAssetReturn, ProgramError> {
+pub(crate) fn view_asset(h: &HawkeyeAccounts, asset_id: u32) -> Result<ViewAssetReturn, ProgramError> {
     let mut data = [0u8; 16];
     data[..8].copy_from_slice(&HawkeyeInstruction::ViewMarginForAsset.discriminant());
     data[8..12].copy_from_slice(&asset_id.to_le_bytes());

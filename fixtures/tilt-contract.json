@@ -22,7 +22,7 @@
       "pendingEffectiveAt": 0, "dayIndex": 20833, "dayStartEquity": 100000000, "dayNetFlows": 0, "createdAt": 1800000000
     }
   },
-  "logs": { "ok": "Program log: TILT|v1|OK|lev_x100=30|loss_bps=11|limit_lev_x100=500|limit_loss_bps=300|equity=99889465|notional=30000000|reduced=0", "refused": "Program log: TILT|v1|REFUSED|code=6001|lev_x100=803|limit_lev_x100=500" },
+  "logs": { "ok": "Program log: TILT|v1|OK|lev_x100=30|loss_bps=11|limit_lev_x100=500|limit_loss_bps=300|equity=99889465|notional=30000000|reduced=0", "refused": "Program log: TILT|v1|REFUSED|code=6001|lev_x100=780|limit_lev_x100=500" },
   "instructions": [
     {"name":"init_mandate","programId":"TiX6EPBiwmSssTqAB3LmdfSuhsEyo25qjcXFSFAVyEy","accounts":[{"pubkey":"4aGbsgmMxptuj4tKZLReZjh1obsH4fGaayLYa93qa9aR","isSigner":true,"isWritable":true},{"pubkey":"Hr2Um1MgCHUHrF77opKDy9RPH1yfgK7Pra7SWQ3VA7ha","isSigner":false,"isWritable":true},{"pubkey":"11111111111111111111111111111111","isSigner":false,"isWritable":false}],"dataBase64":"73DBtlTOQm30ASwBgFEBAAICAAAAAAAAAAAAAAAAAAAA"},
     {"name":"update_limits","programId":"TiX6EPBiwmSssTqAB3LmdfSuhsEyo25qjcXFSFAVyEy","accounts":[{"pubkey":"4aGbsgmMxptuj4tKZLReZjh1obsH4fGaayLYa93qa9aR","isSigner":true,"isWritable":false},{"pubkey":"Hr2Um1MgCHUHrF77opKDy9RPH1yfgK7Pra7SWQ3VA7ha","isSigner":false,"isWritable":true}],"dataBase64":"WSWJPEtGMMLoA8gAgFEBAAECAAAAAAAAAAAAAAAAAAAA"},

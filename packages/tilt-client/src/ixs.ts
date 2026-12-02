@@ -206,5 +206,39 @@ export function placeMarketOrderIx(
   ]);
 }
 
+/**
+ * What Hugo "in tilt" would try: place the order on Phoenix directly, signing with his
+ * own wallet, on the account his guard owns. Phoenix refuses (IncorrectAuthority):
+ * only Tilt's PDA can trade this account. Used by the demo to show the bypass fails.
+ */
+export function directPhoenixOrderIx(
+  owner: TransactionSigner,
+  t: TiltAccounts,
+  env: PhoenixEnv,
+  market: MarketAccounts,
+  order: MarketOrder,
+): Instruction {
+  const packet = encodeMarketOrder(order, 0, 0).slice(0, -2); // Phoenix IOC packet = Tilt's order args minus the 2 counts
+  const data = new Uint8Array(9 + packet.length);
+  data.set(discriminant("place_market_order"));
+  data[8] = 2; // OrderPacket::ImmediateOrCancel
+  data.set(packet, 9);
+  return {
+    programAddress: PHOENIX_PROGRAM_ID,
+    accounts: [
+      ro(PHOENIX_PROGRAM_ID),
+      ro(env.logAuthority),
+      w(env.globalConfig),
+      signer(owner, false),
+      w(t.traderAccount),
+      w(env.perpAssetMap),
+      ...arenas(env),
+      w(market.orderbook),
+      w(market.spline),
+    ],
+    data,
+  };
+}
+
 /** Compute budget for a guarded order (measured: ~138k CU with 1 market; 4 markets stay < 400k). */
 export const ORDER_COMPUTE_UNITS = 600_000;

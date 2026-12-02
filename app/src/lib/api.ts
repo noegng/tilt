@@ -1,0 +1,26 @@
+import type { DemoConfig } from "@tilt/client";
+
+export type Health = {
+  seeded: boolean;
+  slot: string;
+  prices: Record<string, number>;
+  lastKeeper: { at: number; ok: boolean } | null;
+};
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`/api${path}`, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = (await r.json().catch(() => ({}))) as T & { error?: string };
+  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+  return j;
+}
+
+export const api = {
+  config: () => call<DemoConfig>("/config"),
+  health: () => call<Health>("/health"),
+  prepare: (owner: string) => call<{ ownerUsdc: string; signature: string }>("/prepare", { owner }),
+  price: (symbol: string, pct: number) => call<{ priceUsd: number }>("/price", { symbol, pct }),
+};

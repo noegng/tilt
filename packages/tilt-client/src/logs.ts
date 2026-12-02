@@ -63,6 +63,13 @@ const PHOENIX_ERRORS: Record<string, { title: string; detail: string }> = {
 };
 
 export function explainFailure(logs: readonly string[]): Explained {
+  if (logs.some((l) => l.includes("Incorrect authority provided"))) {
+    return {
+      by: "phoenix",
+      title: "Phoenix refuse : ce compte n'est pas à ton wallet",
+      detail: "Ton compte Phoenix appartient au programme Tilt. Même en appelant Phoenix directement, ton wallet ne peut pas trader dessus.",
+    };
+  }
   const refused = parseTiltEvents(logs).find((e) => e.kind === "REFUSED");
   if (refused) {
     const f = refused.fields;

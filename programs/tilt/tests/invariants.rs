@@ -88,6 +88,45 @@ fn i3_i4_daily_loss_locks_new_risk_but_never_closing_then_reopens_next_day() {
 }
 
 #[test]
+fn i3_leverage_refusal_is_tilts_even_beyond_phoenix_margin() {
+    // 5x mandate, 100 USDC: a 30x BTC order would also fail Phoenix's own margin
+    // check. Tilt refuses it first, with its own reason, before calling Phoenix.
+    let mut c = context();
+    let l = btc_mandate(&c);
+    let t = onboard(&mut c, HUGO, l, 100);
+    let (err, logs) = buy(&mut c, &t, 300).expect_err("30x");
+    assert_eq!(custom_code(&err), Some(6001), "{err}\n{}", logs.join("\n"));
+    let line = tilt_line(&logs, "REFUSED");
+    assert!(field(line, "lev_x100") >= 2_900, "{line}");
+    assert!(!logs.iter().any(|l| l.contains("MarginInsufficient")), "Phoenix was asked to trade:\n{}", logs.join("\n"));
+}
+
+#[test]
+fn i4_locked_day_refuses_new_risk_before_calling_phoenix() {
+    let mut c = context();
+    let l = btc_mandate(&c);
+    let t = onboard(&mut c, HUGO, l, 100);
+    buy(&mut c, &t, 25).unwrap_or_else(|(e, l)| panic!("{e}\n{}", l.join("\n")));
+    c.move_market_price_usd("BTC", 97_000.0);
+    // The revenge 30x: refused for the day's loss, not for Phoenix's margin.
+    let (err, logs) = buy(&mut c, &t, 300).expect_err("revenge 30x");
+    assert_eq!(custom_code(&err), Some(6002), "{err}\n{}", logs.join("\n"));
+    assert!(!logs.iter().any(|l| l.contains("MarginInsufficient")), "Phoenix was asked to trade:\n{}", logs.join("\n"));
+}
+
+#[test]
+fn i4_locked_day_still_lets_an_unflagged_reducing_order_through() {
+    let mut c = context();
+    let l = btc_mandate(&c);
+    let t = onboard(&mut c, HUGO, l, 100);
+    buy(&mut c, &t, 25).unwrap_or_else(|(e, l)| panic!("{e}\n{}", l.join("\n")));
+    c.move_market_price_usd("BTC", 97_000.0);
+    let sell = order_ix(&c, &t, t.owner, "BTC", Side::Ask, 10, 90_000.0, OrderFlags::None);
+    let ok = send(&mut c, sell).unwrap_or_else(|(e, l)| panic!("partial close: {e}\n{}", l.join("\n")));
+    assert_eq!(field(tilt_line(&ok.logs, "OK"), "reduced"), 1);
+}
+
+#[test]
 fn i3_i4_market_outside_mandate_refused_but_reduce_only_allowed() {
     let mut c = context();
     let (btc, sol) = (asset_id(&c, "BTC"), asset_id(&c, "SOL"));

@@ -138,3 +138,22 @@ describe("Tilt contract (Rust ↔ TS)", () => {
     expect(phx.by).toBe("phoenix");
   });
 });
+
+describe("direct Phoenix order (the bypass the demo shows)", () => {
+  test("is a Phoenix IOC market order signed by the owner on the guard's account", async () => {
+    const { directPhoenixOrderIx, marketOrder, PHOENIX_PROGRAM_ID } = await import("../src/index.ts");
+    const t = await tiltAccounts(owner, phxMint);
+    const m = { baseLotDecimals: 2, tickSize: 10 };
+    const o = marketOrder(m, Side.Bid, 20n, 160.0);
+    const ix = directPhoenixOrderIx(ownerSigner, t, env, market, o);
+    expect(ix.programAddress).toBe(PHOENIX_PROGRAM_ID);
+    const tiltArgs = Buffer.from(contract.instructions.find((i: { name: string }) => i.name === "place_market_order_bid").dataBase64, "base64");
+    const data = Buffer.from(ix.data ?? []);
+    expect(data.subarray(0, 8)).toEqual(tiltArgs.subarray(0, 8)); // same sha256("global:place_market_order")
+    expect(data[8]).toBe(2);
+    expect(data.subarray(9)).toEqual(tiltArgs.subarray(8, -2));
+    const accts = ix.accounts ?? [];
+    expect(accts[3].address).toBe(owner);
+    expect(accts[4].address).toBe(t.traderAccount);
+  });
+});

@@ -206,6 +206,51 @@ pub fn evaluate(m: &Mandate, pre: &Snapshot, post: &Snapshot) -> Verdict {
     Verdict::Allowed { lev_x100: lev, loss_bps: loss, reduced: false }
 }
 
+/// What an order would do to its market's position, known before calling Phoenix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Intent {
+    /// Signed base lots held in the order's market before the order.
+    pub base_lots_pre: i64,
+    /// Signed base lots of the order (+ bid, - ask).
+    pub order_lots: i64,
+    /// Quote lots per base lot at the mark price (mark ticks x tick size).
+    pub mark_per_lot: u64,
+    /// |position value| of that market before the order, as counted in `pre.notional`.
+    pub value_pre: u64,
+}
+
+/// Before calling Phoenix, refuse what is already certain to break the mandate if the
+/// order fills completely: new risk while the day is locked, or leverage over the limit.
+/// Orders that do not grow the position go to the post-trade check (closing is always allowed).
+/// Never stricter than `evaluate` for a full fill: same rules, pre-trade equity (higher).
+pub fn precheck(m: &Mandate, pre: &Snapshot, i: &Intent) -> Option<Verdict> {
+    let after = i.base_lots_pre.saturating_add(i.order_lots);
+    if after.unsigned_abs() <= i.base_lots_pre.unsigned_abs() {
+        return None;
+    }
+    let loss = loss_bps(m, pre.equity);
+    let limit_loss = m.active.max_daily_loss_bps as u64;
+    if loss >= limit_loss {
+        return Some(Verdict::DailyLoss {
+            loss_bps: loss,
+            limit_bps: limit_loss,
+            reopen_at: (m.day_index + 1) * DAY_SECS,
+        });
+    }
+    let value_after = (after.unsigned_abs() as u128 * i.mark_per_lot as u128).min(u64::MAX as u128) as u64;
+    let est = Snapshot {
+        equity: pre.equity,
+        initial_margin: pre.initial_margin,
+        notional: pre.notional.saturating_sub(i.value_pre).saturating_add(value_after),
+    };
+    let limit_lev = m.active.max_leverage_x100 as u64;
+    let over = est.equity <= 0 || est.notional as u128 * 100 > limit_lev as u128 * est.equity as u128;
+    if over {
+        return Some(Verdict::Leverage { lev_x100: leverage_x100(&est), limit_x100: limit_lev });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +457,44 @@ mod tests {
         let pre = Snapshot { equity: 0, initial_margin: 0, notional: 0 };
         let post = Snapshot { equity: -1, initial_margin: 10, notional: 100 };
         assert!(matches!(evaluate(&m, &pre, &post), Verdict::DailyLoss { .. }));
+    }
+
+    #[test]
+    fn precheck_refuses_a_flat_order_over_the_leverage_limit() {
+        let m = day_started(1_000);
+        let pre = Snapshot { equity: 1_000, initial_margin: 0, notional: 0 };
+        let i = Intent { base_lots_pre: 0, order_lots: 60, mark_per_lot: 100, value_pre: 0 };
+        assert_eq!(precheck(&m, &pre, &i), Some(Verdict::Leverage { lev_x100: 600, limit_x100: 500 }));
+        let ok = Intent { order_lots: 50, ..i };
+        assert_eq!(precheck(&m, &pre, &ok), None, "exactly 5x is allowed");
+    }
+
+    #[test]
+    fn precheck_counts_the_existing_position_once() {
+        let m = day_started(1_000);
+        let pre = Snapshot { equity: 1_000, initial_margin: 0, notional: 3_000 };
+        let i = Intent { base_lots_pre: 30, order_lots: 30, mark_per_lot: 100, value_pre: 3_000 };
+        assert_eq!(precheck(&m, &pre, &i), Some(Verdict::Leverage { lev_x100: 600, limit_x100: 500 }));
+    }
+
+    #[test]
+    fn precheck_refuses_new_risk_when_the_day_is_locked() {
+        let m = day_started(1_000);
+        let pre = Snapshot { equity: 960, initial_margin: 0, notional: 1_000 };
+        let i = Intent { base_lots_pre: 10, order_lots: 1, mark_per_lot: 100, value_pre: 1_000 };
+        assert_eq!(precheck(&m, &pre, &i), Some(Verdict::DailyLoss { loss_bps: 400, limit_bps: 300, reopen_at: DAY_SECS }));
+    }
+
+    #[test]
+    fn precheck_leaves_reducing_orders_to_the_post_trade_check() {
+        let m = day_started(1_000);
+        let locked = Snapshot { equity: 900, initial_margin: 0, notional: 5_000 };
+        for order_lots in [-10, -50, -100] {
+            let i = Intent { base_lots_pre: 50, order_lots, mark_per_lot: 100, value_pre: 5_000 };
+            assert_eq!(precheck(&m, &locked, &i), None, "{order_lots}");
+        }
+        // Flipping to a bigger short is new risk.
+        let flip = Intent { base_lots_pre: 50, order_lots: -101, mark_per_lot: 100, value_pre: 5_000 };
+        assert!(matches!(precheck(&m, &locked, &flip), Some(Verdict::DailyLoss { .. })));
     }
 }

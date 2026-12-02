@@ -9,12 +9,10 @@ use pinocchio::sysvars::clock::Clock;
 use pinocchio::{ProgramResult, msg};
 
 use phoenix_rise::ix;
-use phoenix_rise::ix::types::OrderFlags;
+use phoenix_rise::ix::types::{OrderFlags, Side};
 
 use crate::cpi::{
-    HawkeyeAccounts, PhoenixCommon, check_program_id, create_pda_account, dynamic_tail,
-    orderbook_asset_id, phoenix_deposit, phoenix_id, phoenix_market_order, phoenix_withdraw,
-    snapshot, token_account_owner_amount, token_transfer,
+    HawkeyeAccounts, PhoenixCommon, check_program_id, create_pda_account, dynamic_tail, orderbook_info, phoenix_deposit, phoenix_id, phoenix_market_order, phoenix_withdraw, snapshot, token_account_owner_amount, token_transfer, view_asset,
 };
 use crate::error::TiltError;
 use crate::params::{FlowArgs, InitMandateArgs, PlaceOrderArgs, UpdateLimitsArgs};
@@ -279,7 +277,7 @@ pub fn place_market_order(accounts: &[AccountInfo], args: &PlaceOrderArgs) -> Pr
 
     // 1. Market: only checked for orders that could add risk.
     let reduce_only = matches!(o.order_flags, OrderFlags::ReduceOnly);
-    let asset_id = orderbook_asset_id(orderbook)?;
+    let (asset_id, tick_size) = orderbook_info(orderbook)?;
     if !reduce_only && !mandate.active.allows(asset_id) {
         msg!(&format!("TILT|v1|REFUSED|code=6003|asset_id={asset_id}"));
         msg!("TILT REFUSED: market not in mandate");
@@ -292,6 +290,23 @@ pub fn place_market_order(accounts: &[AccountInfo], args: &PlaceOrderArgs) -> Pr
     let tracked_ids = &tracked[..mandate.tracked_count as usize];
     let pre = snapshot(&h, tracked_ids)?;
     rules::roll_day(&mut mandate, t, pre.equity);
+
+    // 2b. Before Phoenix: refuse what is already certain if the order fills completely
+    //     (new risk on a locked day, or leverage over the limit), so the refusal carries
+    //     Tilt's reason even when Phoenix's own margin check would also reject it.
+    if !reduce_only {
+        let a = view_asset(&h, asset_id)?;
+        let lots = o.num_base_lots.min(i64::MAX as u64) as i64;
+        let intent = rules::Intent {
+            base_lots_pre: a.base_lots,
+            order_lots: if matches!(o.side, Side::Bid) { lots } else { -lots },
+            mark_per_lot: a.mark_price_ticks.saturating_mul(tick_size),
+            value_pre: if tracked_ids.contains(&asset_id) { a.position_value_quote_lots.unsigned_abs() } else { 0 },
+        };
+        if let Some(v) = rules::precheck(&mandate, &pre, &intent) {
+            return refuse(v);
+        }
+    }
 
     // 3. The order, signed by the guard PDA.
     let bump = [mandate.guard_bump];
@@ -316,6 +331,13 @@ pub fn place_market_order(accounts: &[AccountInfo], args: &PlaceOrderArgs) -> Pr
             ));
             Ok(())
         }
+        refused => refuse(refused),
+    }
+}
+
+/// Log a refusal (machine line + human line) and return its error code.
+fn refuse(v: Verdict) -> ProgramResult {
+    match v {
         Verdict::DailyLoss { loss_bps, limit_bps, reopen_at } => {
             msg!(&format!(
                 "TILT|v1|REFUSED|code=6002|loss_bps={loss_bps}|limit_bps={limit_bps}|reopen={reopen_at}"
@@ -336,5 +358,6 @@ pub fn place_market_order(accounts: &[AccountInfo], args: &PlaceOrderArgs) -> Pr
             ));
             Err(TiltError::LeverageAboveMandate.into())
         }
+        Verdict::Allowed { .. } => Ok(()),
     }
 }

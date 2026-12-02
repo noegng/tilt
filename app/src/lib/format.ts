@@ -1,0 +1,29 @@
+const nf = (d: number) => new Intl.NumberFormat("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+export const usd = (x: number, d = 2) => `${nf(d).format(x)} $`;
+export const price = (x: number) => usd(x, x >= 1_000 ? 0 : x >= 10 ? 2 : 4);
+export const pctBps = (bps: number) => `${nf(2).format(bps / 100)} %`;
+export const lev = (x100: number) => `${nf(1).format(x100 / 100)}x`;
+export const qty = (x: number) => nf(x >= 100 ? 2 : 4).format(x);
+export const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+export function clock(unix: number): string {
+  return new Date(unix * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+export function countdown(secs: number): string {
+  if (secs <= 0) return "maintenant";
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = Math.floor(secs % 60);
+  if (h > 0) return `${h} h ${String(m).padStart(2, "0")}`;
+  return `${m} min ${String(s).padStart(2, "0")} s`;
+}
+
+/** "10 min" on the demo network, "24 h" with real days. */
+export function duration(secs: number): string {
+  if (secs % 86_400 === 0) return `${secs / 86_400 === 1 ? "24 h" : `${secs / 86_400} jours`}`;
+  if (secs % 3600 === 0) return `${secs / 3600} h`;
+  if (secs % 60 === 0) return `${secs / 60} min`;
+  return `${secs} s`;
+}
