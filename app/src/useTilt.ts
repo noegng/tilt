@@ -68,7 +68,9 @@ export function useTilt() {
   const [now, setNow] = useState(() => Date.now() / 1000);
   const refreshing = useRef(false);
 
-  const rpc = useMemo(() => (cfg ? createSolanaRpc(cfg.rpcUrl) : null), [cfg]);
+  // Same-origin /rpc: the page's host proxies it (Caddy on the VPS, rewrites on Vercel).
+  // cfg.rpcUrl stays the public endpoint, for explorer links.
+  const rpc = useMemo(() => (cfg ? createSolanaRpc(`${location.origin}/rpc`) : null), [cfg]);
 
   // Boot: config, wallet, derived accounts.
   useEffect(() => {

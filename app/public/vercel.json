@@ -1,0 +1,7 @@
+{
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://tilt.46-62-214-3.sslip.io/api/:path*" },
+    { "source": "/rpc", "destination": "https://tilt.46-62-214-3.sslip.io/rpc" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
