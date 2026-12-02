@@ -1,0 +1,210 @@
+// Tilt instruction builders (@solana/kit). Account order = Rust processor.rs.
+import {
+  AccountRole,
+  type AccountMeta,
+  type AccountSignerMeta,
+  type Address,
+  type Instruction,
+  type TransactionSigner,
+  address,
+  getAddressEncoder,
+  getProgramDerivedAddress,
+} from "@solana/kit";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { type Limits, type MarketOrder, Writer, encodeMarketOrder } from "./codec.ts";
+
+/** Program id of Tilt (same on the demo network and in tests). */
+export const TILT_PROGRAM_ID: Address = address("TiX6EPBiwmSssTqAB3LmdfSuhsEyo25qjcXFSFAVyEy");
+export const PHOENIX_PROGRAM_ID: Address = address("EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih");
+export const HAWKEYE_PROGRAM_ID: Address = address("RiSeVw3ZjNfsaXPRb4mgaqYaEEt41pNNJoDvVh7pgQj");
+export const EMBER_PROGRAM_ID: Address = address("EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy");
+export const SPL_TOKEN_PROGRAM_ID: Address = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+export const ATA_PROGRAM_ID: Address = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+export const SYSTEM_PROGRAM_ID: Address = address("11111111111111111111111111111111");
+export const PHOENIX_GLOBAL_CONFIG: Address = address("2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ");
+
+/** Phoenix accounts that change per network (served by the demo network's /config). */
+export type PhoenixEnv = {
+  globalConfig: Address;
+  logAuthority: Address;
+  perpAssetMap: Address;
+  globalVault: Address;
+  withdrawQueue: Address;
+  globalTraderIndex: Address[];
+  activeTraderBuffer: Address[];
+};
+
+export type MarketAccounts = { orderbook: Address; spline: Address };
+
+const enc = new TextEncoder();
+
+export function discriminant(name: string): Uint8Array {
+  return sha256(enc.encode(`global:${name}`)).slice(0, 8);
+}
+
+export async function guardAddress(owner: Address): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({
+    programAddress: TILT_PROGRAM_ID,
+    seeds: [enc.encode("tilt"), getAddressEncoder().encode(owner)],
+  });
+  return a;
+}
+
+export async function mandateAddress(owner: Address): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({
+    programAddress: TILT_PROGRAM_ID,
+    seeds: [enc.encode("mandate"), getAddressEncoder().encode(owner)],
+  });
+  return a;
+}
+
+/** The guard's Phoenix trader account: PDA(["trader", guard, [0, 0]], Phoenix). */
+export async function traderAccountAddress(guard: Address): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({
+    programAddress: PHOENIX_PROGRAM_ID,
+    seeds: [enc.encode("trader"), getAddressEncoder().encode(guard), new Uint8Array([0, 0])],
+  });
+  return a;
+}
+
+export async function associatedTokenAddress(owner: Address, mint: Address): Promise<Address> {
+  const e = getAddressEncoder();
+  const [a] = await getProgramDerivedAddress({
+    programAddress: ATA_PROGRAM_ID,
+    seeds: [e.encode(owner), e.encode(SPL_TOKEN_PROGRAM_ID), e.encode(mint)],
+  });
+  return a;
+}
+
+/** Every address Tilt derives for one owner. */
+export type TiltAccounts = {
+  owner: Address;
+  guard: Address;
+  mandate: Address;
+  traderAccount: Address;
+  guardToken: Address;
+  ownerToken: Address;
+};
+
+export async function tiltAccounts(owner: Address, phoenixMint: Address): Promise<TiltAccounts> {
+  const guard = await guardAddress(owner);
+  return {
+    owner,
+    guard,
+    mandate: await mandateAddress(owner),
+    traderAccount: await traderAccountAddress(guard),
+    guardToken: await associatedTokenAddress(guard, phoenixMint),
+    ownerToken: await associatedTokenAddress(owner, phoenixMint),
+  };
+}
+
+const ro = (a: Address): AccountMeta => ({ address: a, role: AccountRole.READONLY });
+const w = (a: Address): AccountMeta => ({ address: a, role: AccountRole.WRITABLE });
+function signer(s: TransactionSigner, writable: boolean): AccountSignerMeta {
+  return {
+    address: s.address,
+    role: writable ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY_SIGNER,
+    signer: s,
+  };
+}
+const arenas = (env: PhoenixEnv): AccountMeta[] => [
+  ...env.globalTraderIndex.map(w),
+  ...env.activeTraderBuffer.map(w),
+];
+
+function ix(name: string, args: Uint8Array, accounts: AccountMeta[]): Instruction {
+  const data = new Uint8Array(8 + args.length);
+  data.set(discriminant(name));
+  data.set(args, 8);
+  return { programAddress: TILT_PROGRAM_ID, accounts, data };
+}
+
+export function initMandateIx(owner: TransactionSigner, t: TiltAccounts, limits: Limits): Instruction {
+  return ix("init_mandate", new Writer().limits(limits).done(), [
+    signer(owner, true),
+    w(t.mandate),
+    ro(SYSTEM_PROGRAM_ID),
+  ]);
+}
+
+export function updateLimitsIx(owner: TransactionSigner, t: TiltAccounts, limits: Limits): Instruction {
+  return ix("update_limits", new Writer().limits(limits).done(), [signer(owner, false), w(t.mandate)]);
+}
+
+const flowArgs = (amount: bigint, env: PhoenixEnv) =>
+  new Writer()
+    .u64(amount)
+    .u8(env.globalTraderIndex.length)
+    .u8(env.activeTraderBuffer.length)
+    .done();
+
+/** `amount` in Phoenix collateral atoms (6 decimals). Bundle an Ember deposit before it. */
+export function depositIx(owner: TransactionSigner, t: TiltAccounts, env: PhoenixEnv, amount: bigint): Instruction {
+  return ix("deposit", flowArgs(amount, env), [
+    ro(PHOENIX_PROGRAM_ID),
+    ro(env.logAuthority),
+    w(env.globalConfig),
+    signer(owner, false),
+    w(t.mandate),
+    ro(t.guard),
+    w(t.ownerToken),
+    w(t.guardToken),
+    w(t.traderAccount),
+    w(env.globalVault),
+    ro(SPL_TOKEN_PROGRAM_ID),
+    ...arenas(env),
+  ]);
+}
+
+/** Withdraw to the owner's Phoenix-collateral ATA (`t.ownerToken`): the only allowed destination. */
+export function withdrawIx(
+  owner: TransactionSigner,
+  t: TiltAccounts,
+  env: PhoenixEnv,
+  amount: bigint,
+  destination: Address = t.ownerToken,
+): Instruction {
+  return ix("withdraw", flowArgs(amount, env), [
+    ro(PHOENIX_PROGRAM_ID),
+    ro(env.logAuthority),
+    w(env.globalConfig),
+    signer(owner, false),
+    w(t.mandate),
+    ro(t.guard),
+    w(t.traderAccount),
+    w(env.perpAssetMap),
+    w(env.globalVault),
+    w(t.guardToken),
+    w(destination),
+    ro(SPL_TOKEN_PROGRAM_ID),
+    w(env.withdrawQueue),
+    ...arenas(env),
+  ]);
+}
+
+export function placeMarketOrderIx(
+  owner: TransactionSigner,
+  t: TiltAccounts,
+  env: PhoenixEnv,
+  market: MarketAccounts,
+  order: MarketOrder,
+): Instruction {
+  const args = encodeMarketOrder(order, env.globalTraderIndex.length, env.activeTraderBuffer.length);
+  return ix("place_market_order", args, [
+    ro(PHOENIX_PROGRAM_ID),
+    ro(HAWKEYE_PROGRAM_ID),
+    ro(env.logAuthority),
+    w(env.globalConfig),
+    signer(owner, false),
+    w(t.mandate),
+    ro(t.guard),
+    w(t.traderAccount),
+    w(env.perpAssetMap),
+    w(market.orderbook),
+    w(market.spline),
+    ...arenas(env),
+  ]);
+}
+
+/** Compute budget for a guarded order (measured: ~138k CU with 1 market; 4 markets stay < 400k). */
+export const ORDER_COMPUTE_UNITS = 600_000;

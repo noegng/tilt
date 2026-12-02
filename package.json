@@ -1,0 +1,9 @@
+{
+  "name": "tilt",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "services/*", "app"],
+  "scripts": {
+    "test": "npm -w @tilt/client test"
+  }
+}

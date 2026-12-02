@@ -1,0 +1,199 @@
+// Byte layouts shared with the Rust program (frozen contract: fixtures/tilt-contract.json).
+
+export const MAX_MARKETS = 4;
+
+export type Limits = {
+  /** 500 = 5x */
+  maxLeverageX100: number;
+  /** 300 = 3 % */
+  maxDailyLossBps: number;
+  loosenDelaySecs: number;
+  /** Phoenix asset ids (BTC 0, ETH 1, SOL 2 on the demo network) */
+  markets: number[];
+};
+
+export type Mandate = {
+  version: number;
+  guardBump: number;
+  mandateBump: number;
+  owner: Uint8Array;
+  active: Limits;
+  pending: Limits;
+  /** unix seconds, 0 = nothing pending */
+  pendingEffectiveAt: number;
+  tracked: number[];
+  /** floor(unix / daySecs), -1 before the first order */
+  dayIndex: number;
+  /** quote lots (= USDC atoms, 6 decimals) */
+  dayStartEquity: bigint;
+  dayNetFlows: bigint;
+  createdAt: number;
+};
+
+export const MANDATE_DISCRIMINATOR = new Uint8Array([113, 216, 98, 159, 185, 63, 55, 18]);
+export const MANDATE_SERIALIZED_LEN = 150;
+export const LIMITS_LEN = 25;
+
+export class Writer {
+  private buf: number[] = [];
+  u8(v: number) {
+    this.buf.push(v & 0xff);
+    return this;
+  }
+  bool(v: boolean) {
+    return this.u8(v ? 1 : 0);
+  }
+  u16(v: number) {
+    return this.u8(v).u8(v >> 8);
+  }
+  u32(v: number) {
+    for (let i = 0; i < 4; i++) this.u8(Math.floor(v / 2 ** (8 * i)));
+    return this;
+  }
+  u64(v: bigint | number) {
+    let x = BigInt(v);
+    for (let i = 0; i < 8; i++) {
+      this.u8(Number(x & 0xffn));
+      x >>= 8n;
+    }
+    return this;
+  }
+  u128(v: bigint | number) {
+    const x = BigInt(v);
+    return this.u64(x & 0xffff_ffff_ffff_ffffn).u64(x >> 64n);
+  }
+  optU64(v: bigint | number | null | undefined) {
+    if (v === null || v === undefined) return this.u8(0);
+    return this.u8(1).u64(v);
+  }
+  bytes(b: Uint8Array) {
+    for (const x of b) this.u8(x);
+    return this;
+  }
+  limits(l: Limits) {
+    if (l.markets.length < 1 || l.markets.length > MAX_MARKETS) throw new Error("1 to 4 markets");
+    this.u16(l.maxLeverageX100).u16(l.maxDailyLossBps).u32(l.loosenDelaySecs).u8(l.markets.length);
+    for (let i = 0; i < MAX_MARKETS; i++) this.u32(l.markets[i] ?? 0);
+    return this;
+  }
+  done(): Uint8Array {
+    return Uint8Array.from(this.buf);
+  }
+}
+
+class Reader {
+  private o = 0;
+  private v: DataView;
+  private b: Uint8Array;
+  constructor(b: Uint8Array) {
+    this.b = b;
+    this.v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  }
+  u8() {
+    return this.v.getUint8(this.o++);
+  }
+  u16() {
+    const x = this.v.getUint16(this.o, true);
+    this.o += 2;
+    return x;
+  }
+  u32() {
+    const x = this.v.getUint32(this.o, true);
+    this.o += 4;
+    return x;
+  }
+  i64() {
+    const x = this.v.getBigInt64(this.o, true);
+    this.o += 8;
+    return x;
+  }
+  bytes(n: number) {
+    const x = this.b.slice(this.o, this.o + n);
+    this.o += n;
+    return x;
+  }
+  limits(): Limits {
+    const maxLeverageX100 = this.u16();
+    const maxDailyLossBps = this.u16();
+    const loosenDelaySecs = this.u32();
+    const count = this.u8();
+    const all = [this.u32(), this.u32(), this.u32(), this.u32()];
+    return { maxLeverageX100, maxDailyLossBps, loosenDelaySecs, markets: all.slice(0, count) };
+  }
+}
+
+export function decodeMandate(data: Uint8Array): Mandate {
+  if (data.length < MANDATE_SERIALIZED_LEN) throw new Error("mandate account too small");
+  for (let i = 0; i < 8; i++) {
+    if (data[i] !== MANDATE_DISCRIMINATOR[i]) throw new Error("not a Tilt mandate");
+  }
+  const r = new Reader(data);
+  r.bytes(8);
+  const version = r.u8();
+  const guardBump = r.u8();
+  const mandateBump = r.u8();
+  const owner = r.bytes(32);
+  const active = r.limits();
+  const pending = r.limits();
+  const pendingEffectiveAt = Number(r.i64());
+  const trackedCount = r.u8();
+  const trackedAll = [r.u32(), r.u32(), r.u32(), r.u32()];
+  const dayIndex = Number(r.i64());
+  const dayStartEquity = r.i64();
+  const dayNetFlows = r.i64();
+  const createdAt = Number(r.i64());
+  return {
+    version,
+    guardBump,
+    mandateBump,
+    owner,
+    active,
+    pending,
+    pendingEffectiveAt,
+    tracked: trackedAll.slice(0, trackedCount),
+    dayIndex,
+    dayStartEquity,
+    dayNetFlows,
+    createdAt,
+  };
+}
+
+export const Side = { Bid: 0, Ask: 1 } as const;
+export type Side = (typeof Side)[keyof typeof Side];
+export const OrderFlags = { None: 0, ReduceOnly: 128 } as const;
+export type OrderFlags = (typeof OrderFlags)[keyof typeof OrderFlags];
+export const SelfTradeBehavior = { Abort: 0, CancelProvide: 1, DecrementTake: 2 } as const;
+
+export type MarketOrder = {
+  side: Side;
+  priceInTicks?: bigint | null;
+  numBaseLots: bigint;
+  numQuoteLots?: bigint | null;
+  minBaseLotsToFill?: bigint;
+  minQuoteLotsToFill?: bigint;
+  selfTradeBehavior?: number;
+  matchLimit?: bigint | null;
+  clientOrderId?: bigint;
+  lastValidSlot?: bigint | null;
+  orderFlags?: OrderFlags;
+  cancelExisting?: boolean;
+};
+
+export function encodeMarketOrder(o: MarketOrder, gtiCount: number, atbCount: number): Uint8Array {
+  return new Writer()
+    .u8(o.side)
+    .optU64(o.priceInTicks)
+    .u64(o.numBaseLots)
+    .optU64(o.numQuoteLots)
+    .u64(o.minBaseLotsToFill ?? 0n)
+    .u64(o.minQuoteLotsToFill ?? 0n)
+    .u8(o.selfTradeBehavior ?? SelfTradeBehavior.CancelProvide)
+    .optU64(o.matchLimit)
+    .u128(o.clientOrderId ?? 0n)
+    .optU64(o.lastValidSlot)
+    .u8(o.orderFlags ?? OrderFlags.None)
+    .bool(o.cancelExisting ?? false)
+    .u8(gtiCount)
+    .u8(atbCount)
+    .done();
+}
