@@ -424,3 +424,20 @@ pub fn custom_code(err: &str) -> Option<u32> {
     let i = err.find("Custom(")?;
     err[i + 7..].split(')').next()?.parse().ok()
 }
+
+/// Collateral of any Phoenix trader account, read through Hawkeye ViewMargin.
+pub fn hawkeye_collateral(c: &mut SdkLocalnetContext, trader_account: Pubkey) -> i64 {
+    use phoenix_rise::ix::hawkeye::{HawkeyeReturnData, HawkeyeTraderViewAccounts, create_hawkeye_view_margin_ix, decode_hawkeye_return_data};
+    let accounts = HawkeyeTraderViewAccounts {
+        phoenix_program_id: *phoenix_rise::ix::constants::PHOENIX_PROGRAM_ID,
+        global_config: *phoenix_rise::ix::constants::PHOENIX_GLOBAL_CONFIGURATION,
+        global_trader_index: phoenix_rise_litesvm_test::parse_pubkeys(&c.fixture.addresses.global_trader_index),
+        active_trader_buffer: phoenix_rise_litesvm_test::parse_pubkeys(&c.fixture.addresses.active_trader_buffer),
+        perp_asset_map: parse_pubkey(&c.fixture.addresses.perp_asset_map).unwrap(),
+        trader: trader_account,
+    };
+    c.svm.expire_blockhash();
+    let tx = c.send_instructions_with_metadata(vec![create_hawkeye_view_margin_ix(accounts).into()], "payer", "hawkeye-view-margin");
+    let Ok(HawkeyeReturnData::Margin(m)) = decode_hawkeye_return_data(&tx.return_data.data) else { panic!("expected Hawkeye margin") };
+    m.collateral_quote_lots
+}

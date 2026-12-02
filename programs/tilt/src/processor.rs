@@ -12,7 +12,7 @@ use phoenix_rise::ix;
 use phoenix_rise::ix::types::{OrderFlags, Side};
 
 use crate::cpi::{
-    HawkeyeAccounts, PhoenixCommon, check_program_id, create_pda_account, dynamic_tail, orderbook_info, phoenix_deposit, phoenix_id, phoenix_market_order, phoenix_withdraw, snapshot, token_account_owner_amount, token_transfer, view_asset,
+    HawkeyeAccounts, PhoenixCommon, check_program_id, create_pda_account, dynamic_tail, orderbook_info, phoenix_deposit, phoenix_id, phoenix_market_order, phoenix_withdraw, snapshot, token_account_owner_amount, token_transfer, view_asset, dynamic_tail_with_optional, FlightAccounts, FLIGHT_ACCOUNT_COUNT, flight_market_order,
 };
 use crate::error::TiltError;
 use crate::params::{FlowArgs, InitMandateArgs, PlaceOrderArgs, UpdateLimitsArgs};
@@ -262,8 +262,14 @@ pub fn update_limits(accounts: &[AccountInfo], args: &UpdateLimitsArgs) -> Progr
 pub fn place_market_order(accounts: &[AccountInfo], args: &PlaceOrderArgs) -> ProgramResult {
     const FIXED: usize = 11;
     let o = &args.order;
-    let (gti, atb) =
-        dynamic_tail(accounts, FIXED, o.global_trader_index_count, o.active_trader_buffer_count)?;
+    let (gti, atb, flight) = dynamic_tail_with_optional(
+        accounts,
+        FIXED,
+        o.global_trader_index_count,
+        o.active_trader_buffer_count,
+        FLIGHT_ACCOUNT_COUNT,
+    )?;
+    let flight = flight.map(FlightAccounts::from).transpose()?;
     let [phoenix, hawkeye, log_authority, global_config, owner, mandate_acc, guard, trader_account, perp_asset_map, orderbook, spline] =
         &accounts[..FIXED]
     else {
@@ -312,7 +318,11 @@ pub fn place_market_order(accounts: &[AccountInfo], args: &PlaceOrderArgs) -> Pr
     let bump = [mandate.guard_bump];
     let seeds = [Seed::from(GUARD_SEED), Seed::from(owner.key().as_ref()), Seed::from(&bump)];
     let common = PhoenixCommon { phoenix, log_authority, global_config, guard, trader_account, gti, atb };
-    phoenix_market_order(&common, perp_asset_map, orderbook, spline, o, &[Signer::from(&seeds)])?;
+    match &flight {
+        // With Flight: same order, builder fee recorded by Flight (Tilt's revenue).
+        Some(f) => flight_market_order(&common, perp_asset_map, orderbook, spline, o, f, &[Signer::from(&seeds)])?,
+        None => phoenix_market_order(&common, perp_asset_map, orderbook, spline, o, &[Signer::from(&seeds)])?,
+    }
 
     // 4. Margin after the order, in the same transaction: the verdict.
     let post = snapshot(&h, tracked_ids)?;

@@ -59,6 +59,24 @@ pub(crate) fn dynamic_tail(
     Ok((&accounts[fixed..gti_end], &accounts[gti_end..end]))
 }
 
+/// Like `dynamic_tail`, plus an optional block of exactly `optional` accounts at the end.
+pub(crate) fn dynamic_tail_with_optional(
+    accounts: &[AccountInfo],
+    fixed: usize,
+    gti: u8,
+    atb: u8,
+    optional: usize,
+) -> Result<(&[AccountInfo], &[AccountInfo], Option<&[AccountInfo]>), ProgramError> {
+    let gti_end = fixed + gti as usize;
+    let end = gti_end + atb as usize;
+    if gti == 0 || atb == 0 || (accounts.len() != end && accounts.len() != end + optional) {
+        msg!("tilt: invalid account count");
+        return Err(ProgramError::NotEnoughAccountKeys);
+    }
+    let extra = (accounts.len() == end + optional).then(|| &accounts[end..]);
+    Ok((&accounts[fixed..gti_end], &accounts[gti_end..end], extra))
+}
+
 // ---------- Phoenix (Rise CPI helpers, signed by the guard PDA) ----------
 
 pub(crate) struct PhoenixCommon<'a> {
@@ -176,6 +194,92 @@ pub(crate) fn phoenix_market_order(
         signer,
         &mut scratch,
     )
+}
+
+// ---------- Flight (builder fee), pattern from Rise's close-position-and-withdraw example ----------
+
+pub(crate) const FLIGHT_ACCOUNT_COUNT: usize = 5;
+
+pub(crate) struct FlightAccounts<'a> {
+    pub program: &'a AccountInfo,
+    pub builder_authority: &'a AccountInfo,
+    pub builder_trader_account: &'a AccountInfo,
+    pub global_state: &'a AccountInfo,
+    pub builder_state: &'a AccountInfo,
+}
+
+impl<'a> FlightAccounts<'a> {
+    pub fn from(a: &'a [AccountInfo]) -> Result<Self, ProgramError> {
+        let [program, builder_authority, builder_trader_account, global_state, builder_state] = a else {
+            return Err(ProgramError::NotEnoughAccountKeys);
+        };
+        // The guard PDA signs this CPI: it must go to Flight and nowhere else.
+        check_program_id(program, &ix::flight::FLIGHT_PROGRAM_ID, "Flight")?;
+        let gs = ix::flight::get_flight_global_state_address().map_err(|_| ProgramError::InvalidAccountData)?;
+        let bs = ix::flight::get_flight_builder_state_address(&SolanaPubkey::new_from_array(*builder_authority.key()))
+            .map_err(|_| ProgramError::InvalidAccountData)?;
+        if global_state.key() != &gs.to_bytes() || builder_state.key() != &bs.to_bytes() {
+            msg!("tilt: Flight state account mismatch");
+            return Err(ProgramError::InvalidAccountData);
+        }
+        Ok(Self { program, builder_authority, builder_trader_account, global_state, builder_state })
+    }
+}
+
+/// The same market order, wrapped in Flight's `proxy_instruction`: Flight records the
+/// builder fee and forwards the inner Phoenix order. Signed by the guard PDA.
+#[inline(never)]
+pub(crate) fn flight_market_order<'a>(
+    c: &PhoenixCommon<'a>,
+    perp_asset_map: &'a AccountInfo,
+    orderbook: &'a AccountInfo,
+    spline: &'a AccountInfo,
+    o: &crate::params::MarketOrderCpiParams,
+    f: &FlightAccounts<'a>,
+    signer: &[Signer],
+) -> ProgramResult {
+    // Data: Flight discriminant + Phoenix PlaceMarketOrder data (discriminant, IOC tag,
+    // packet). Tilt's order args are the IOC packet followed by the two account counts.
+    let packet = borsh::to_vec(o).map_err(|_| ProgramError::InvalidInstructionData)?;
+    let mut data: Vec<u8> = Vec::with_capacity(17 + packet.len());
+    data.extend_from_slice(&ix::FlightInstruction::ProxyInstruction.discriminant());
+    data.extend_from_slice(&ix::PhoenixInstruction::PlaceMarketOrder.discriminant());
+    data.push(2); // OrderPacket::ImmediateOrCancel
+    data.extend_from_slice(&packet[..packet.len() - 2]);
+
+    let n = 6 + 8 + c.gti.len() + c.atb.len();
+    let mut infos: Vec<&AccountInfo> = Vec::with_capacity(n);
+    let mut metas: Vec<AccountMeta> = Vec::with_capacity(n);
+    fn meta(a: &AccountInfo, writable: bool, signer: bool) -> AccountMeta<'_> {
+        AccountMeta::new(a.key(), writable, signer)
+    }
+    let mut push = |m: AccountMeta<'a>| metas.push(m);
+    // Flight's own accounts.
+    push(meta(f.global_state, false, false));
+    push(meta(c.phoenix, false, false));
+    push(meta(f.builder_authority, false, false));
+    push(meta(f.builder_trader_account, true, false));
+    push(meta(f.builder_state, false, false));
+    push(meta(c.guard, false, false));
+    // The inner Phoenix order, roles as in Rise's PlaceMarketOrder CPI.
+    push(meta(c.phoenix, false, false));
+    push(meta(c.log_authority, false, false));
+    push(meta(c.global_config, true, false));
+    push(meta(c.guard, false, true));
+    push(meta(c.trader_account, true, false));
+    push(meta(perp_asset_map, true, false));
+    for a in c.gti.iter().chain(c.atb.iter()) {
+        push(meta(a, true, false));
+    }
+    push(meta(orderbook, true, false));
+    push(meta(spline, true, false));
+    infos.extend([f.global_state, c.phoenix, f.builder_authority, f.builder_trader_account, f.builder_state, c.guard]);
+    infos.extend([c.phoenix, c.log_authority, c.global_config, c.guard, c.trader_account, perp_asset_map]);
+    infos.extend(c.gti.iter());
+    infos.extend(c.atb.iter());
+    infos.extend([orderbook, spline]);
+    let instruction = Instruction { program_id: f.program.key(), data: &data, accounts: &metas };
+    pinocchio::cpi::slice_invoke_signed(&instruction, &infos, signer)
 }
 
 /// Asset id from a Phoenix orderbook header (owner and discriminator checked).
