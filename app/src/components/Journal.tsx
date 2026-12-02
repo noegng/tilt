@@ -2,7 +2,7 @@ import { explorerTxUrl } from "@tilt/client";
 import { clock } from "../lib/format.ts";
 import type { Tilt } from "../useTilt.ts";
 
-const ICON = { ok: "✓", refused: "⛔", info: "•", error: "!" } as const;
+const ICON = { ok: "✓", refused: "×", info: "•", error: "!" } as const;
 
 export function Journal({ tilt }: { tilt: Tilt }) {
   const cfg = tilt.cfg!;

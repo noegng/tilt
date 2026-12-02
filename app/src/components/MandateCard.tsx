@@ -2,10 +2,11 @@ import { type Limits, explorerTxUrl } from "@tilt/client";
 import { useState } from "react";
 import { clock, countdown, duration, lev, pctBps, short } from "../lib/format.ts";
 import type { Tilt } from "../useTilt.ts";
+import { LimitBar } from "./LimitBar.tsx";
 
 function Gauge({ label, value, max, fmt }: { label: string; value: number; max: number; fmt: (x: number) => string }) {
   const ratio = max > 0 ? value / max : 0;
-  const tone = ratio >= 1 ? "bad" : ratio >= 0.8 ? "warn" : "good";
+  const tone = ratio >= 1 ? "bad" : ratio >= 0.8 ? "warn" : "";
   return (
     <div className="gauge">
       <div className="gauge-head">
@@ -14,9 +15,7 @@ function Gauge({ label, value, max, fmt }: { label: string; value: number; max: 
           {fmt(value)} <span className="muted">/ {fmt(max)}</span>
         </span>
       </div>
-      <div className="bar">
-        <div className={`fill ${tone}`} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
-      </div>
+      <LimitBar value={value} max={max} label={label} />
     </div>
   );
 }
@@ -37,7 +36,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
     <section className="card">
       <div className="card-head">
         <h2>Mon mandat</h2>
-        <span className={`pill ${locked ? "bad" : "good"}`}>{locked ? "Verrouillé" : "Ouvert"}</span>
+        <span className={`state ${locked ? "bad" : "good"}`}>{locked ? "Verrouillé" : "Ouvert"}</span>
       </div>
 
       {locked ? (

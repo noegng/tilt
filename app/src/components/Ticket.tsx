@@ -1,5 +1,6 @@
 import { Side } from "@tilt/client";
 import { useEffect, useRef, useState } from "react";
+import { LimitBar } from "./LimitBar.tsx";
 import { LiqMap } from "./LiqMap.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
 import type { Tilt } from "../useTilt.ts";
@@ -144,6 +145,7 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
                 {lev(levAfter)}
               </strong>{" "}
               · ton mandat : {lev(m.active.maxLeverageX100)}
+              <LimitBar value={levAfter} max={m.active.maxLeverageX100} label="Levier après l'ordre" />
             </li>
             <li>
               Exécution (cotation Hawkeye sur le carnet) :{" "}

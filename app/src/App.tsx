@@ -13,10 +13,10 @@ export function App() {
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
 
   return (
-    <div className="app">
+    <div className={`app ${tilt.loaded && tilt.snap?.mandate ? "" : "is-intro"}`}>
       <header className="top">
         <div className="brand">
-          <span className="logo">T</span>
+          <span className="mark" aria-hidden="true" />
           <span className="name">Tilt</span>
           <span className="tagline">tes limites, appliquées par le programme</span>
         </div>

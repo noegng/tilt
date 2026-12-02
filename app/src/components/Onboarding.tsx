@@ -22,10 +22,11 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
   return (
     <div className="onboarding">
       <section className="hero">
-        <p className="eyebrow">Perps Phoenix · Solana</p>
+        <p className="eyebrow">Mandat de risque pour les perps Phoenix, sur Solana</p>
         <h1>
-          Tu fixes tes limites <em>à froid</em>.<br />
-          Le programme les fait respecter <em>à chaud</em>.
+          Tu fixes tes limites <em>à froid</em>
+          <br />
+          Le programme les fait respecter à chaud
         </h1>
         <p className="lede">
           Après une perte, on monte le levier « pour se refaire ». Tilt met tes règles dans un programme Solana qui possède
