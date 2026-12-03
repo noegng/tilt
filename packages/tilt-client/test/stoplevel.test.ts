@@ -108,3 +108,13 @@ describe("a stop typed or dragged past the limits is held at the limit, never dr
     expect(clampStop(50, { long: true, markUsd: 100, capUsd: null })).toEqual({ priceUsd: 50, held: null });
   });
 });
+
+describe("a take-profit is moved like a stop, held just beyond the price", () => {
+  test("long above, short below; past the price it is held, never dropped", async () => {
+    const { clampTp } = await import("../src/index.ts");
+    expect(clampTp(105, { long: true, markUsd: 100 })).toEqual({ priceUsd: 105, held: null });
+    expect(clampTp(99, { long: true, markUsd: 100 })).toEqual({ priceUsd: 100.05, held: "price" });
+    expect(clampTp(95, { long: false, markUsd: 100 })).toEqual({ priceUsd: 95, held: null });
+    expect(clampTp(101, { long: false, markUsd: 100 })).toEqual({ priceUsd: 99.95, held: "price" });
+  });
+});

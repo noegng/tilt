@@ -1553,3 +1553,35 @@ kbd {
 .wallet-opt:hover {
   background: var(--card);
 }
+
+/* take-profit handles: same as the stop's, in green */
+.stop-handle.tp .stop-grip,
+.stop-handle.plannedTp .stop-grip {
+  background: var(--good);
+}
+.stop-handle.tp:hover::before,
+.stop-handle.tp.dragging::before,
+.stop-handle.plannedTp:hover::before,
+.stop-handle.plannedTp.dragging::before {
+  border-top-color: var(--good);
+}
+.stop-handle.plannedTp.dragging::before,
+.stop-handle.plannedTp:hover::before {
+  border-top-style: dashed;
+}
+.stop-handle.tp .stop-drag-hint,
+.stop-handle.plannedTp .stop-drag-hint {
+  color: var(--good);
+}
+.stop-handle.tp:focus-visible .stop-grip,
+.stop-handle.tp:hover .stop-grip,
+.stop-handle.tp.dragging .stop-grip,
+.stop-handle.plannedTp:hover .stop-grip,
+.stop-handle.plannedTp.dragging .stop-grip {
+  background: var(--good);
+}
+.stop-handle.tp .stop-drag-label,
+.stop-handle.plannedTp .stop-drag-label {
+  background: var(--good);
+  color: #08150f;
+}

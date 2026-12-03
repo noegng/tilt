@@ -431,7 +431,7 @@ export function useTilt() {
       );
     });
 
-  const setStop = (pos: Position, plan: StopPlan | null) =>
+  const setStop = (pos: Position, plan: StopPlan | null, tpOnly = false) =>
     run(`stop-${pos.market.symbol}`, async () => {
       if (!cfg || !wallet || !accts) return;
       const m = pos.market;
@@ -477,15 +477,27 @@ export function useTilt() {
       }
       report(
         r,
-        plan ? `${m.symbol} stop moved to ${usd(placedUsd)}${refused ? " (your mandate's limit)" : ""}` : `${m.symbol} stop removed`,
-        plan ? "A stop can be anywhere between the price and your mandate's limit." : "Your mandate still blocks new risk past the daily loss limit.",
+        tpOnly
+          ? plan?.tpUsd
+            ? `${m.symbol} take-profit moved to ${usd(plan.tpUsd)}`
+            : `${m.symbol} take-profit removed`
+          : plan
+            ? `${m.symbol} stop moved to ${usd(placedUsd)}${refused ? " (your mandate's limit)" : ""}`
+            : `${m.symbol} stop removed`,
+        tpOnly
+          ? plan?.tpUsd
+            ? `Closes ${Math.round((plan.tpBps ?? 10_000) / 100)}% of the position there, once; the stop stays at ${usd(pos.stop?.triggerUsd ?? 0)}.`
+            : "The stop stays where it is."
+          : plan
+            ? "A stop can be anywhere between the price and your mandate's limit."
+            : "Your mandate still blocks new risk past the daily loss limit.",
       );
     });
 
   /** Take-profit on an open position (null removes it); the stop stays where it is. */
   const setTakeProfit = (pos: Position, tpUsd: number | null, tpBps = 10_000) => {
     if (!pos.stop) return;
-    return setStop(pos, { priceUsd: pos.stop.triggerUsd, trailBps: pos.stop.trailBps, reason: pos.stop.reason, tpUsd, tpBps });
+    return setStop(pos, { priceUsd: pos.stop.triggerUsd, trailBps: pos.stop.trailBps, reason: pos.stop.reason, tpUsd, tpBps }, true);
   };
 
   /**

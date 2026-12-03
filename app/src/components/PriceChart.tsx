@@ -35,6 +35,8 @@ export type ChartLevels = {
   plannedStop: number | null;
   /** take-profit of your position, and limit orders waiting in Tilt */
   tp?: number | null;
+  /** the take-profit the order in the ticket would place */
+  plannedTp?: number | null;
   limits?: number[];
 };
 
@@ -52,7 +54,7 @@ export function PriceChart({
   symbol: string;
   live: number;
   levels: ChartLevels;
-  drag?: { stop?: DraggableStop | null; planned?: DraggableStop | null };
+  drag?: { stop?: DraggableStop | null; planned?: DraggableStop | null; tp?: DraggableStop | null; plannedTp?: DraggableStop | null };
 }) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -170,6 +172,7 @@ export function PriceChart({
   // Your levels, drawn on the price axis.
   const { mine, projected, lock, stop, plannedStop } = levels;
   const tp = levels.tp ?? null;
+  const plannedTp = levels.plannedTp ?? null;
   const limitsKey = (levels.limits ?? []).join(",");
   useEffect(() => {
     const s = series.current;
@@ -183,17 +186,18 @@ export function PriceChart({
     add(stop, "#d9a54e", "stop", LineStyle.Solid);
     if (plannedStop && (!stop || Math.abs(plannedStop - stop) / plannedStop > 0.001)) add(plannedStop, "#d9a54e", "stop with this order", LineStyle.Dashed);
     add(tp, "#3fb68b", "take-profit", LineStyle.Solid);
+    if (plannedTp && (!tp || Math.abs(plannedTp - tp) / plannedTp > 0.001)) add(plannedTp, "#3fb68b", "take-profit with this order", LineStyle.Dashed);
     for (const l of levels.limits ?? []) add(l, "#8b949e", "limit order", LineStyle.Dotted);
     add(mine, "#e5484d", "your liquidation", LineStyle.Solid);
     if (projected && (!mine || Math.abs(projected - mine) / projected > 0.001))
       add(projected, "#e5484d", "after this order", LineStyle.Dashed);
     // The mandate's line always fits on screen; a liquidation only when it is near (else the candles flatten).
     const near = (p: number | null) => !!p && p > 0 && live > 0 && Math.abs(p / live - 1) < 0.08;
-    extra.current = [lock, stop, plannedStop, near(tp) ? tp : null, ...(levels.limits ?? []).filter(near), near(mine) ? mine : null, near(projected) ? projected : null].filter((x): x is number => !!x && x > 0);
+    extra.current = [lock, stop, plannedStop, near(tp) ? tp : null, near(plannedTp) ? plannedTp : null, ...(levels.limits ?? []).filter(near), near(mine) ? mine : null, near(projected) ? projected : null].filter((x): x is number => !!x && x > 0);
     chart.current?.priceScale("right").applyOptions({ autoScale: true });
     redraw((x) => x + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mine, projected, lock, stop, plannedStop, tp, limitsKey, symbol]);
+  }, [mine, projected, lock, stop, plannedStop, tp, plannedTp, limitsKey, symbol]);
   const far = (p: number | null) => (p && live > 0 && Math.abs(p / live - 1) >= 0.08 ? p : null);
   const farMine = far(mine);
   const farProjected = far(projected);
@@ -229,9 +233,9 @@ export function PriceChart({
     }
   }
 
-  const handles = (["stop", "planned"] as const)
+  const handles = (["stop", "planned", "tp", "plannedTp"] as const)
     .map((k) => ({ k, d: drag[k] }))
-    .filter((h): h is { k: "stop" | "planned"; d: DraggableStop } => !!h.d);
+    .filter((h): h is { k: HandleKind; d: DraggableStop } => !!h.d);
 
   return (
     <div className="chart">
@@ -280,6 +284,14 @@ export function PriceChart({
  * A grab bar over a stop line. Drag it up or down: the price follows the pointer within
  * the allowed range (between the price and your mandate's limit); release to apply.
  */
+type HandleKind = "stop" | "planned" | "tp" | "plannedTp";
+const HANDLE_LABEL: Record<HandleKind, string> = {
+  stop: "Drag your stop",
+  planned: "Drag the stop of this order",
+  tp: "Drag your take-profit",
+  plannedTp: "Drag the take-profit of this order",
+};
+
 function StopHandle({
   kind,
   d,
@@ -287,7 +299,7 @@ function StopHandle({
   box,
   live,
 }: {
-  kind: "stop" | "planned";
+  kind: HandleKind;
   d: DraggableStop;
   series: ISeriesApi<"Candlestick">;
   box: HTMLDivElement;
@@ -321,7 +333,7 @@ function StopHandle({
       className={`stop-handle ${dragging !== null ? "dragging" : ""} ${kind}`}
       style={{ top: y - 7 }}
       role="slider"
-      aria-label={kind === "stop" ? "Drag your stop" : "Drag the stop of this order"}
+      aria-label={HANDLE_LABEL[kind]}
       aria-valuenow={Number(shown.toFixed(decimals))}
       aria-valuemin={Number(d.min.toFixed(decimals))}
       aria-valuemax={Number(d.max.toFixed(decimals))}
@@ -359,7 +371,7 @@ function StopHandle({
       <span className="stop-grip" aria-hidden="true" />
       {dragging !== null || sent ? (
         <span className="stop-drag-label">
-          {price(shown)} · {dist.toFixed(2)}%{dragging === null ? (kind === "stop" ? " · sending…" : "") : ""}
+          {price(shown)} · {dist.toFixed(2)}%{dragging === null ? (kind === "stop" || kind === "tp" ? " · sending…" : "") : ""}
         </span>
       ) : (
         <span className="stop-drag-hint">drag</span>

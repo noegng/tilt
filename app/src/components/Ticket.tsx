@@ -1,4 +1,4 @@
-import { Side, StopReason, atR, capAfterOrder, clampStop, dayBudget, noiseRate, sizeFromRisk, suggestStop } from "@tilt/client";
+import { Side, StopReason, atR, capAfterOrder, clampStop, clampTp, rMultiple, dayBudget, noiseRate, sizeFromRisk, suggestStop } from "@tilt/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
@@ -19,6 +19,9 @@ export type TicketPreview = {
   stopUsd: number | null;
   /** where a dragged stop may go: between these two prices */
   stopRange: { min: number; max: number } | null;
+  /** the take-profit of this order, and where a dragged one may go */
+  tpUsd: number | null;
+  tpRange: { min: number; max: number } | null;
 };
 
 export function Ticket({
@@ -26,6 +29,7 @@ export function Ticket({
   symbol,
   onProjected,
   draggedStop,
+  draggedTp,
   pro = false,
 }: {
   tilt: Tilt;
@@ -33,6 +37,8 @@ export function Ticket({
   onProjected: (p: TicketPreview) => void;
   /** a stop price dragged on the chart (n changes on each drag) */
   draggedStop?: { price: number; n: number } | null;
+  /** a take-profit dragged on the chart */
+  draggedTp?: { price: number; n: number } | null;
   /** pro mode: keyboard shortcuts */
   pro?: boolean;
 }) {
@@ -208,7 +214,18 @@ export function Ticket({
         : held?.held === "price"
           ? `Held just ${longAfter ? "below" : "above"} the price, ${price(held.priceUsd)}`
           : null;
-  const tpUsd = stopPrice && tpR ? atR({ entryUsd: p, stopUsd: stopPrice }, tpR) : null;
+  // Take-profit: from the R chips, or a price typed or dragged (held just beyond the price).
+  const [tpManual, setTpManual] = useState<string | null>(null);
+  useEffect(() => {
+    if (draggedTp) {
+      setTpManual(draggedTp.price.toFixed(draggedTp.price >= 1000 ? 0 : 2));
+      setTpR((r) => r ?? 2);
+    }
+  }, [draggedTp]);
+  useEffect(() => setTpManual(null), [symbol, side]);
+  const tpTyped = tpManual !== null && Number(tpManual) > 0 && p > 0 ? clampTp(Number(tpManual), { long: longAfter, markUsd: p }) : null;
+  const tpUsd = !stopPrice || !tpR ? null : (tpTyped?.priceUsd ?? atR({ entryUsd: p, stopUsd: stopPrice }, tpR));
+  const tpRNow = tpUsd && stopPrice ? rMultiple({ entryUsd: p, stopUsd: stopPrice }, tpUsd) : null;
   const sizeOrder = p > 0 ? notional / p : 0;
   const plan: StopPlan | null =
     autoStop && suggestion && stopPrice
@@ -250,9 +267,20 @@ export function Ticket({
   const stopRange = suggestion && autoStop && rangeMin < rangeMax ? { min: rangeMin, max: rangeMax } : null;
   const rMin = stopRange?.min ?? null;
   const rMax = stopRange?.max ?? null;
+  const plannedTp = plan && opensOrAdds ? (plan.tpUsd ?? null) : null;
+  // A take-profit goes anywhere beyond the price (up to 3x away on the chart).
+  const tMin = plannedTp ? (longAfter ? p + near : p / 3) : null;
+  const tMax = plannedTp ? (longAfter ? p * 3 : p - near) : null;
   useEffect(
-    () => onProjected({ liqUsd: projected, stopUsd: planned, stopRange: rMin !== null && rMax !== null ? { min: rMin, max: rMax } : null }),
-    [projected, planned, rMin, rMax, onProjected],
+    () =>
+      onProjected({
+        liqUsd: projected,
+        stopUsd: planned,
+        stopRange: rMin !== null && rMax !== null ? { min: rMin, max: rMax } : null,
+        tpUsd: plannedTp,
+        tpRange: tMin !== null && tMax !== null ? { min: tMin, max: tMax } : null,
+      }),
+    [projected, planned, rMin, rMax, plannedTp, tMin, tMax, onProjected],
   );
 
   const label =
@@ -496,7 +524,14 @@ export function Ticket({
                       Off
                     </button>
                     {TP_RS.map((r) => (
-                      <button key={r} className={`chip ${tpR === r ? "on" : ""}`} onClick={() => setTpR(r)}>
+                      <button
+                        key={r}
+                        className={`chip ${tpR === r && tpManual === null ? "on" : ""}`}
+                        onClick={() => {
+                          setTpR(r);
+                          setTpManual(null);
+                        }}
+                      >
                         {r}R
                       </button>
                     ))}
@@ -512,6 +547,33 @@ export function Ticket({
                     </div>
                   ) : null}
                 </div>
+                {tpUsd ? (
+                  <div className="stop-line">
+                    <input
+                      className="stop-input"
+                      inputMode="decimal"
+                      aria-label="Take-profit price"
+                      value={tpManual ?? tpUsd.toFixed(tpUsd >= 1000 ? 0 : 2)}
+                      onChange={(e) => setTpManual(e.target.value)}
+                      onBlur={() => {
+                        if (tpManual === null) return;
+                        if (!tpTyped) setTpManual(null);
+                        else if (tpTyped.held) setTpManual(tpTyped.priceUsd.toFixed(tpTyped.priceUsd >= 1000 ? 0 : 2));
+                      }}
+                    />
+                    <span className="muted small">
+                      {(((tpUsd - p) / p) * 100).toFixed(2)}%{tpRNow !== null ? ` · ${tpRNow.toFixed(1)}R` : ""}
+                    </span>
+                    {tpManual !== null ? (
+                      <button className="link-btn" onClick={() => setTpManual(null)}>
+                        {tpR}R
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {tpTyped?.held ? (
+                  <div className="small warn-text">Held just {longAfter ? "above" : "below"} the price, {price(tpTyped.priceUsd)}: a take-profit is on the winning side</div>
+                ) : null}
                 {tpUsd && stopPrice ? (
                   <div className="small muted">
                     At {price(tpUsd)}: <span className="good">+{usd(sizeOrder * Math.abs(tpUsd - p) * (tpHalf ? 0.5 : 1))}</span> on{" "}

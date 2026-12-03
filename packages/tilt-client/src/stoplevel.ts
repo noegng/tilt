@@ -166,3 +166,10 @@ export function clampStop(
   if (cap !== null && (long ? priceUsd < cap : priceUsd > cap)) return { priceUsd: cap, held: "mandate" };
   return { priceUsd, held: null };
 }
+
+/** A take-profit typed or dragged past the price is held just beyond it (the program refuses it otherwise, 6014). */
+export function clampTp(priceUsd: number, o: { long: boolean; markUsd: number }): { priceUsd: number; held: "price" | null } {
+  const edge = o.markUsd * (o.long ? 1 + PRICE_GAP : 1 - PRICE_GAP);
+  if (o.long ? priceUsd < edge : priceUsd > edge) return { priceUsd: edge, held: "price" };
+  return { priceUsd, held: null };
+}

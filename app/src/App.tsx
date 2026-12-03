@@ -27,11 +27,19 @@ export function App() {
   const [plannedStop, setPlannedStop] = useState<number | null>(null);
   const [plannedRange, setPlannedRange] = useState<{ min: number; max: number } | null>(null);
   const [draggedStop, setDraggedStop] = useState<{ price: number; n: number } | null>(null);
-  useEffect(() => setDraggedStop(null), [symbol]);
+  const [plannedTp, setPlannedTp] = useState<number | null>(null);
+  const [plannedTpRange, setPlannedTpRange] = useState<{ min: number; max: number } | null>(null);
+  const [draggedTp, setDraggedTp] = useState<{ price: number; n: number } | null>(null);
+  useEffect(() => {
+    setDraggedStop(null);
+    setDraggedTp(null);
+  }, [symbol]);
   const onProjected = useCallback((x: TicketPreview) => {
     setProjected(x.liqUsd);
     setPlannedStop(x.stopUsd);
     setPlannedRange(x.stopRange);
+    setPlannedTp(x.tpUsd);
+    setPlannedTpRange(x.tpRange);
   }, []);
   const pos = tilt.snap?.positions.find((x) => x.market.symbol === symbol) ?? null;
   const lock = tilt.snap?.mandate && tilt.cfg ? lockPriceUsd(tilt.snap, pos, tilt.now, tilt.cfg.daySecs) : null;
@@ -42,6 +50,13 @@ export function App() {
       ? pos.size > 0
         ? { price: pos.stop.triggerUsd, min: lock ? lock * 1.003 : live * 0.85, max: live * 0.9995 }
         : { price: pos.stop.triggerUsd, min: live * 1.0005, max: lock ? lock * 0.997 : live * 1.15 }
+      : null;
+  // Your take-profit moves anywhere beyond the price (a hair past it at least).
+  const tpDrag =
+    pos?.stop?.tpUsd && live > 0 && !tilt.busy
+      ? pos.size > 0
+        ? { price: pos.stop.tpUsd, min: live * 1.0005, max: live * 3 }
+        : { price: pos.stop.tpUsd, min: live / 3, max: live * 0.9995 }
       : null;
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
 
@@ -99,6 +114,7 @@ export function App() {
                     stop: pos?.stop?.triggerUsd ?? null,
                     plannedStop,
                     tp: pos?.stop?.tpUsd ?? null,
+                    plannedTp,
                     limits: tilt.snap.orders.filter((o) => o.market.symbol === symbol).map((o) => o.limitUsd),
                   }}
                   drag={{
@@ -119,13 +135,21 @@ export function App() {
                       plannedStop && plannedRange && (!pos?.stop || Math.abs(plannedStop - pos.stop.triggerUsd) / plannedStop > 0.001)
                         ? { price: plannedStop, ...plannedRange, onDrop: (p) => setDraggedStop((d) => ({ price: p, n: (d?.n ?? 0) + 1 })) }
                         : null,
+                    tp:
+                      tpDrag && pos?.stop
+                        ? { ...tpDrag, onDrop: (p) => tilt.actions.setTakeProfit(pos, p, pos.stop?.tpBps || 10_000) }
+                        : null,
+                    plannedTp:
+                      plannedTp && plannedTpRange && (!pos?.stop?.tpUsd || Math.abs(plannedTp - pos.stop.tpUsd) / plannedTp > 0.001)
+                        ? { price: plannedTp, ...plannedTpRange, onDrop: (p) => setDraggedTp((d) => ({ price: p, n: (d?.n ?? 0) + 1 })) }
+                        : null,
                   }}
                 />
               </section>
               <Positions tilt={tilt} />
             </div>
             <div className="col side-col">
-              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} pro={pro} />
+              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} draggedTp={draggedTp} pro={pro} />
               <MandateCard tilt={tilt} />
               <AccountCard tilt={tilt} />
               <Journal tilt={tilt} />

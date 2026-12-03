@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type Position, StopReason, atR, clampStop, lockPriceUsd } from "@tilt/client";
+import { type Position, StopReason, atR, clampStop, clampTp, lockPriceUsd } from "@tilt/client";
 import { lev, price, qty, usd } from "../lib/format.ts";
 import { STOP_REASON_TEXT, type Tilt } from "../useTilt.ts";
 
@@ -233,13 +233,10 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
         {p.stop.trailBps ? (p.stop.activateUsd ? ` · trails from ${price(p.stop.activateUsd)}` : ` · trails ${(p.stop.trailBps / 100).toFixed(1)}%`) : ""}
       </span>
       {p.stop.tpUsd ? (
-        <span className="small">
+        <span className="small tp-line">
           Target {price(p.stop.tpUsd)}
           {p.stop.tpBps < 10_000 ? ` (${p.stop.tpBps / 100}%)` : ""}{" "}
           <span className="good">+{usd(Math.abs(p.size) * (p.stop.tpBps / 10_000) * Math.abs(p.stop.tpUsd - p.entryUsd))}</span>{" "}
-          <button className="link-btn" disabled={busy} onClick={() => tilt.actions.setTakeProfit(p, null)}>
-            Remove
-          </button>
         </span>
       ) : (
         <span className="small">
@@ -254,6 +251,9 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
           })}
         </span>
       )}
+      {p.stop.tpUsd ? (
+        <TpEdit tilt={tilt} p={p} />
+      ) : null}
       <span className="stop-actions">
         <button
           className="link-btn"
@@ -269,6 +269,58 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
           Remove
         </button>
       </span>
+    </div>
+  );
+}
+
+/** Move or remove the take-profit, like the stop: a price past the market is held just beyond it. */
+function TpEdit({ tilt, p }: { tilt: Tilt; p: Position }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const busy = !!tilt.busy;
+  const long = p.size > 0;
+  const mark = tilt.priceOf(p.market.symbol) || p.markUsd;
+  const n = Number(value);
+  const held = n > 0 ? clampTp(n, { long, markUsd: mark }) : null;
+  const bps = p.stop?.tpBps || 10_000;
+  if (!editing) {
+    return (
+      <span className="stop-actions tp-actions">
+        <button
+          className="link-btn"
+          disabled={busy}
+          onClick={() => {
+            setValue(p.stop!.tpUsd!.toFixed(2));
+            setEditing(true);
+          }}
+        >
+          Move target
+        </button>
+        <button className="link-btn" disabled={busy} onClick={() => tilt.actions.setTakeProfit(p, null)}>
+          Remove target
+        </button>
+      </span>
+    );
+  }
+  return (
+    <div className="stop-edit">
+      <input value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" aria-label="Take-profit price" autoFocus />
+      <button
+        className="small-btn"
+        disabled={busy || !held}
+        onClick={() => {
+          if (!held) return;
+          tilt.actions.setTakeProfit(p, held.priceUsd, bps);
+          setEditing(false);
+        }}
+      >
+        Set
+      </button>
+      <button className="small-btn ghost" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+      {!held ? <div className="stop-problem small">Enter a price</div> : null}
+      {held?.held ? <div className="warn-text small">Will be held just {long ? "above" : "below"} the price, {price(held.priceUsd)}</div> : null}
     </div>
   );
 }
