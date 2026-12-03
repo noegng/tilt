@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { AccountCard, Positions } from "./components/Account.tsx";
 import { DemoPanel } from "./components/DemoPanel.tsx";
 import { Journal } from "./components/Journal.tsx";
@@ -10,6 +11,11 @@ import { useTilt } from "./useTilt.ts";
 export function App() {
   const tilt = useTilt();
   const { health, wallet } = tilt;
+  const hasMandate = !!(tilt.loaded && tilt.snap?.mandate);
+  // Signing happens at the bottom of the intro; the app starts at the top.
+  useEffect(() => {
+    if (hasMandate) window.scrollTo({ top: 0 });
+  }, [hasMandate]);
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
 
   return (

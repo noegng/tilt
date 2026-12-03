@@ -532,11 +532,23 @@ input[type="range"] {
 }
 .before ul {
   margin: 0;
-  padding-left: 16px;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
   font-size: 14px;
+}
+.before li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+}
+.before li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.before li strong {
+  color: var(--text);
 }
 .before strong {
   font-weight: 500;
@@ -659,33 +671,24 @@ input[type="range"] {
 /* ---------- intro (no mandate yet): the image is the scene ---------- */
 
 .onboarding {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 48px;
-  align-items: center;
-  min-height: calc(100vh - 200px);
-  padding: 32px 0;
-}
-@media (max-width: 900px) {
-  .onboarding {
-    grid-template-columns: 1fr;
-    min-height: 0;
-  }
+  display: flex;
+  flex-direction: column;
+  gap: 96px;
+  padding-bottom: 48px;
 }
 .hero {
-  max-width: 720px;
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 56px;
+  align-items: center;
+  min-height: calc(100vh - 120px);
+  padding: 24px 0 48px;
 }
 .hero h1 {
-  font-size: 56px;
+  font-size: 52px;
   line-height: 1.06;
   letter-spacing: -0.03em;
   font-weight: 500;
-}
-@media (max-width: 720px) {
-  .hero h1 {
-    font-size: 36px;
-    letter-spacing: -0.02em;
-  }
 }
 .hero em {
   font-style: normal;
@@ -700,14 +703,214 @@ input[type="range"] {
   color: var(--text-2);
   font-size: 18px;
   line-height: 28px;
-  max-width: 36rem;
+  max-width: 34rem;
   margin: 24px 0 0;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-top: 32px;
+}
+.actions .primary.big {
+  width: auto;
+  padding: 12px 24px;
+}
+.quiet-link {
+  color: var(--text-2);
+  font-size: 15px;
+  text-decoration: none;
+}
+.quiet-link:hover {
+  color: var(--text);
+}
+.source {
+  margin: 48px 0 0;
+  max-width: 34rem;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.source a {
+  color: var(--text-2);
+}
+
+/* the moment: a calm order passes, the revenge trade hits the line */
+.replay {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+  border-radius: 16px;
+  background: rgba(11, 13, 20, 0.86);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+}
+.replay-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.replay-order {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--raised);
+  animation: replay-in 500ms var(--ease);
+}
+.replay-label {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.replay-stamp {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+}
+.replay-stamp.ok {
+  color: var(--good);
+}
+.replay-stamp.bad {
+  color: var(--bad);
+  background: rgba(229, 72, 77, 0.08);
+}
+.replay-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.replay-gauge .gauge-head {
+  color: var(--text-2);
+}
+.replay-why {
+  min-height: 60px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.replay-why strong {
+  color: var(--bad);
+  font-weight: 500;
+}
+@keyframes replay-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .replay-order {
+    animation: none;
+  }
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.step-n {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--accent);
+}
+.step h2 {
+  font-size: 18px;
+}
+.step p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 24px;
+  max-width: 24rem;
+}
+
+.try {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 64px;
+  align-items: center;
+  scroll-margin-top: 48px;
+}
+.try-text {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 30rem;
+}
+.try-text h2 {
+  font-size: 32px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  margin-bottom: 4px;
+}
+.try-text p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 24px;
 }
 .mandate-form {
   gap: 20px;
   background: rgba(11, 13, 20, 0.86);
   border-color: var(--line-strong);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 900px) {
+  .onboarding {
+    gap: 64px;
+  }
+  .hero,
+  .try {
+    grid-template-columns: 1fr;
+    gap: 40px;
+    min-height: 0;
+  }
+  .hero {
+    padding-top: 16px;
+  }
+  .steps {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+}
+@media (max-width: 720px) {
+  .hero h1 {
+    font-size: 36px;
+    letter-spacing: -0.02em;
+  }
+  .replay-label {
+    font-size: 18px;
+  }
+  .actions .primary.big {
+    flex: 1;
+  }
 }
 .loading {
   color: var(--muted);
@@ -794,4 +997,13 @@ input[type="range"] {
 .tip {
   min-height: 20px;
   margin-top: 4px;
+}
+
+@media (max-width: 900px) {
+  /* one column: the text covers the whole width, so the scrim does too */
+  .app.is-intro::before {
+    background:
+      linear-gradient(180deg, rgba(11, 13, 20, 0.78) 0%, rgba(11, 13, 20, 0.9) 60%),
+      url("/bg-night.jpg") center top / cover no-repeat;
+  }
 }
