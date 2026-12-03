@@ -62,7 +62,7 @@ export type StopPlan = { priceUsd: number; trailBps: number; reason: number };
 export const STOP_REASON_TEXT: Record<number, string> = {
   [StopReason.Manual]: "set by you",
   [StopReason.Volatility]: "volatility",
-  [StopReason.LiquidationCluster]: "before a liquidation cluster",
+  [StopReason.LiquidationCluster]: "beyond a liquidation cluster",
   [StopReason.Mandate]: "mandate limit",
 };
 

@@ -1,10 +1,10 @@
-// Where the app puts a stop when you open a position. Three rules, the most prudent wins:
+// Where the app puts a stop when you open a position. Three rules:
 //  1. volatility: 1.5 × the 15-min ATR away from the price (a calm market gets a tight
 //     stop, a nervous one a wider stop, so noise does not take you out);
-//  2. liquidation clusters: other traders' liquidations on your side of the price
-//     accelerate a move when it reaches them; if a big one sits between the price and the
-//     volatility stop, the stop goes just before it;
-//  3. the mandate: never further than the price at which the day would lock.
+//  2. liquidation clusters: price often runs to other traders' liquidations on your side,
+//     sweeps them, then turns; if a big cluster sits around the volatility stop, the stop
+//     goes beyond its far edge (like a stop beyond a support level);
+//  3. the mandate: never further than the price at which the day would lock (it wins).
 // The stop then trails at the same distance. The program enforces 3 and "trail only
 // towards the price"; 1 and 2 are the app's suggestion, and the trader can move it.
 import { StopReason } from "./codec.ts";
@@ -17,8 +17,10 @@ export type SuggestedStop = {
   trailBps: number;
   /** 15-min ATR used, if any */
   atrUsd: number | null;
-  /** the cluster the stop sits in front of, if any */
+  /** the cluster the stop sits beyond, if any */
   cluster: { liqUsd: number; valueUsd: number } | null;
+  /** a cluster the stop should sit beyond, but the mandate's limit is closer: a smaller size would allow it */
+  clusterBeyondMandate: { liqUsd: number; valueUsd: number } | null;
 };
 
 const ATR_BARS = 14;
@@ -68,39 +70,63 @@ export function suggestStop(input: {
   let reason: StopReason = StopReason.Volatility;
   let cluster: SuggestedStop["cluster"] = null;
 
-  // Liquidations of traders on the same side, between the price and the volatility stop.
-  const near = mark + dir * 0.5 * dist;
-  const between = (p: number) => (long ? p >= price && p <= near : p <= price && p >= near);
+  // Other traders' liquidations on our side. Price often runs down to such a cluster to
+  // trigger it, then turns: a stop just in front of it, or inside it, gets swept. If a big
+  // cluster sits around the volatility stop, the stop goes beyond its far edge.
   const sameSide = input.liquidations.filter((p) => p.long === long && (long ? p.liqUsd < mark : p.liqUsd > mark));
   const inRange = sameSide.filter((p) => Math.abs(p.liqUsd - mark) <= 3 * dist);
   const total = inRange.reduce((a, p) => a + p.valueUsd, 0);
   if (total > 0) {
-    const buckets = new Map<number, { valueUsd: number; edge: number }>();
+    const step = mark * CLUSTER_STEP;
+    const buckets = new Map<number, { valueUsd: number; near: number; far: number }>();
     for (const p of inRange) {
-      const k = Math.floor(p.liqUsd / (mark * CLUSTER_STEP));
-      const b = buckets.get(k) ?? { valueUsd: 0, edge: p.liqUsd };
+      const k = Math.floor(p.liqUsd / step);
+      const b = buckets.get(k) ?? { valueUsd: 0, near: p.liqUsd, far: p.liqUsd };
       b.valueUsd += p.valueUsd;
-      b.edge = long ? Math.max(b.edge, p.liqUsd) : Math.min(b.edge, p.liqUsd);
+      b.near = long ? Math.max(b.near, p.liqUsd) : Math.min(b.near, p.liqUsd);
+      b.far = long ? Math.min(b.far, p.liqUsd) : Math.max(b.far, p.liqUsd);
       buckets.set(k, b);
     }
-    const candidates = [...buckets.values()]
-      .filter((b) => b.valueUsd >= CLUSTER_SHARE * total && between(b.edge))
-      .sort((a, b) => Math.abs(mark - a.edge) - Math.abs(mark - b.edge));
-    const c = candidates[0];
+    // Neighbouring buckets make one cluster.
+    const keys = [...buckets.keys()].sort((a, b) => (long ? b - a : a - b));
+    const clusters: { valueUsd: number; near: number; far: number }[] = [];
+    let prev: number | null = null;
+    for (const k of keys) {
+      const b = buckets.get(k)!;
+      const c = clusters.at(-1);
+      if (c && prev !== null && Math.abs(k - prev) <= 1) {
+        c.valueUsd += b.valueUsd;
+        c.far = long ? Math.min(c.far, b.far) : Math.max(c.far, b.far);
+      } else clusters.push({ ...b });
+      prev = k;
+    }
+    const from = 0.5 * dist;
+    const to = 2 * dist;
+    const c = clusters.find((x) => {
+      const dNear = Math.abs(mark - x.near);
+      const dFar = Math.abs(mark - x.far);
+      return x.valueUsd >= CLUSTER_SHARE * total && dFar >= from && dNear <= to;
+    });
     if (c) {
-      price = c.edge * (1 - dir * CLUSTER_BUFFER);
-      reason = StopReason.LiquidationCluster;
-      cluster = { liqUsd: c.edge, valueUsd: c.valueUsd };
+      const buffer = Math.max(CLUSTER_BUFFER * mark, atr ? 0.25 * atr : 0);
+      const beyond = c.far + dir * buffer;
+      if (long ? beyond < price : beyond > price) {
+        price = beyond;
+        reason = StopReason.LiquidationCluster;
+        cluster = { liqUsd: c.far, valueUsd: c.valueUsd };
+      }
     }
   }
 
+  let clusterBeyondMandate: SuggestedStop["cluster"] = null;
   if (input.capUsd !== null && (long ? price < input.capUsd : price > input.capUsd)) {
+    clusterBeyondMandate = cluster;
     price = input.capUsd;
     reason = StopReason.Mandate;
     cluster = null;
   }
   const trailBps = Math.max(10, Math.min(5_000, Math.round((Math.abs(mark - price) / mark) * 10_000)));
-  return { priceUsd: price, reason, trailBps, atrUsd: atr, cluster };
+  return { priceUsd: price, reason, trailBps, atrUsd: atr, cluster, clusterBeyondMandate };
 }
 
 /** The price at which today's loss reaches the limit after an order, for that market's position. */

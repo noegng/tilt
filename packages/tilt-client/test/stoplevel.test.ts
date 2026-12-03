@@ -36,21 +36,42 @@ describe("suggested stop", () => {
     expect(suggestStop({ ...base, long: false }).priceUsd).toBeCloseTo(103);
   });
 
-  test("just before a cluster of other traders' liquidations, if it sits between the price and the volatility stop", () => {
+  test("a cluster right where the volatility stop would sit: the stop goes beyond it (price often sweeps it, then turns)", () => {
     const liquidations = [
-      { long: true, valueUsd: 50_000, liqUsd: 98.2 },
-      { long: true, valueUsd: 1_000, liqUsd: 97.5 },
+      { long: true, valueUsd: 30_000, liqUsd: 97.2 },
+      { long: true, valueUsd: 30_000, liqUsd: 96.9 }, // same cluster, far edge
+      { long: true, valueUsd: 1_000, liqUsd: 95.5 }, // too small to matter
       { long: false, valueUsd: 90_000, liqUsd: 101 }, // shorts above: irrelevant for a long
     ];
     const s = suggestStop({ ...base, long: true, liquidations });
     expect(s.reason).toBe(StopReason.LiquidationCluster);
-    expect(s.priceUsd).toBeGreaterThan(98.25);
-    expect(s.priceUsd).toBeLessThan(98.5);
+    // far edge 96.9, minus max(0.15 % of the price, 0.25 × ATR = 0.5)
+    expect(s.priceUsd).toBeCloseTo(96.4);
+    expect(s.cluster?.liqUsd).toBeCloseTo(96.9);
   });
 
-  test("a cluster right at the price is ignored (the stop would be noise)", () => {
-    const s = suggestStop({ ...base, long: true, liquidations: [{ long: true, valueUsd: 50_000, liqUsd: 99.8 }] });
+  test("short mirrors it: beyond the shorts' liquidations above", () => {
+    const s = suggestStop({ ...base, long: false, liquidations: [{ long: false, valueUsd: 50_000, liqUsd: 103.3 }] });
+    expect(s.reason).toBe(StopReason.LiquidationCluster);
+    expect(s.priceUsd).toBeCloseTo(103.8);
+  });
+
+  test("a cluster between the price and the volatility stop: that stop is already beyond it", () => {
+    const s = suggestStop({ ...base, long: true, liquidations: [{ long: true, valueUsd: 50_000, liqUsd: 98.2 }] });
     expect(s.reason).toBe(StopReason.Volatility);
+    expect(s.priceUsd).toBeCloseTo(97);
+  });
+
+  test("a cluster far past the volatility stop (beyond 2 × its distance) is not chased", () => {
+    const s = suggestStop({ ...base, long: true, liquidations: [{ long: true, valueUsd: 50_000, liqUsd: 93 }] });
+    expect(s.reason).toBe(StopReason.Volatility);
+  });
+
+  test("beyond the cluster would break the mandate: held at the mandate's limit, cluster reported", () => {
+    const s = suggestStop({ ...base, long: true, capUsd: 96.8, liquidations: [{ long: true, valueUsd: 50_000, liqUsd: 96.9 }] });
+    expect(s.reason).toBe(StopReason.Mandate);
+    expect(s.priceUsd).toBeCloseTo(96.8);
+    expect(s.clusterBeyondMandate?.liqUsd).toBeCloseTo(96.9);
   });
 
   test("never looser than the mandate: the cap wins", () => {

@@ -163,8 +163,10 @@ export function Ticket({
           ? `1.5 × the 15-min volatility (${price(suggestion.atrUsd)})`
           : "1% (not enough history for volatility yet)"
         : suggestion.reason === StopReason.LiquidationCluster && suggestion.cluster
-          ? `just before ${usd(suggestion.cluster.valueUsd, 0)} of ${longAfter ? "long" : "short"} liquidations at ${price(suggestion.cluster.liqUsd)}`
-          : "your mandate's daily loss limit (a stop can be tighter, never looser)";
+          ? `beyond ${usd(suggestion.cluster.valueUsd, 0)} of ${longAfter ? "long" : "short"} liquidations down to ${price(suggestion.cluster.liqUsd)} (price often sweeps them, then turns)`
+          : suggestion.clusterBeyondMandate
+            ? `your mandate's limit. ${usd(suggestion.clusterBeyondMandate.valueUsd, 0)} of liquidations sit at ${price(suggestion.clusterBeyondMandate.liqUsd)}, past it: a smaller size would let the stop go beyond them`
+            : "your mandate's daily loss limit (a stop can be tighter, never looser)";
   const planned = plan?.priceUsd ?? null;
   const near = p * 0.0005;
   const rangeMin = longAfter ? (cap ?? p * 0.85) : p + near;
