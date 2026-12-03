@@ -30,7 +30,8 @@ export const FAUCET_USDC = 10_000n * USDC;
 export const MAX_MOVE_PCT = 10;
 export const PRICE_BAND = { min: 0.5, max: 1.5 };
 
-type State = { genesisHash: string; prices: Record<string, number>; lastOracleTs: string };
+/** seededGenesis: set only when seeding ran to the end on that genesis (an interrupted one is resumed). */
+type State = { genesisHash: string; prices: Record<string, number>; lastOracleTs: string; seededGenesis?: string };
 
 export type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
@@ -89,6 +90,7 @@ export class Ops {
   }
 
   async isSeeded(): Promise<boolean> {
+    if (!this.state.genesisHash || this.state.seededGenesis !== this.state.genesisHash) return false;
     const orderbookTrader = FIXTURE.actors.find((a) => a.name === "orderbookTrader")!;
     const checks = [ENV.globalConfig, ...MARKETS.map((m) => m.spline), address(orderbookTrader.traderAccount)];
     for (const a of checks) if (!(await this.chain.exists(a))) return false;
@@ -121,7 +123,12 @@ export class Ops {
       }
       this.log("seed", { tx: t.name });
     }
-    if (!(await this.isSeeded())) throw new Error("seeding did not produce the expected accounts");
+    this.state.seededGenesis = this.state.genesisHash;
+    if (!(await this.isSeeded())) {
+      this.state.seededGenesis = undefined;
+      throw new Error("seeding did not produce the expected accounts");
+    }
+    this.save();
     this.seeded = true;
     await this.refreshPrices();
     for (const m of MARKETS) await this.requote(m.symbol);
