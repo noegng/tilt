@@ -28,6 +28,8 @@ import {
   setStopIx,
   StopReason,
   decodeStops,
+  decodeOrders,
+  setOrderIx,
   viewAsset,
   tiltAccounts,
   withdrawIx,
@@ -240,6 +242,90 @@ if (cfg.flightBuilder) {
   const st = decodeStops((await chain.data(tl.stops))!);
   check("keeper cranked the stop: position closed, stop cleared", left === 0n && st.entries.length === 0, `base lots left ${left}`);
   await api("/price", { symbol: "BTC", pct: Number(((1 / (1 - 0.013) - 1) * 100).toFixed(4)) });
+}
+
+// 11. The trader's tools: Max places a limit buy kept by Tilt, with its stop and a 2R
+// take-profit on half. The keeper fills it when BTC dips to the limit (mandate checked then),
+// then takes profit on half. A losing close starts the cooling-off he chose: the next order
+// is refused (6013) while closing stays allowed.
+{
+  let btcFactor = 1;
+  const move = async (pct: number) => {
+    await api("/price", { symbol: "BTC", pct });
+    btcFactor *= 1 + pct / 100;
+  };
+  const max: KeyPairSigner = await generateKeyPairSigner();
+  const prepM = await api<{ ownerUsdc: string }>("/prepare", { owner: max.address });
+  const tm = await tiltAccounts(max.address, cfg.mints.phoenix);
+  const lim = { ...limits, maxDailyLossBps: 1_000, markets: [btc.assetId], cooldown: { losses: 1, windowSecs: 1_800, secs: 900 } };
+  const on = await chain.send(
+    [setComputeUnitLimitIx(400_000), initMandateIx(max, tm, lim), emberDepositIx(max, cfg, prepM.ownerUsdc as never, tm.ownerToken, amount), depositIx(max, tm, cfg.env, amount)],
+    max,
+  );
+  check("Max: mandate with a cooling-off rule + deposit", on.ok, link(on));
+  const pb = (await prices()).BTC;
+  const limitUsd = pb * 0.995;
+  const stopUsd = limitUsd * 0.985;
+  const tpUsd = limitUsd + 2 * (limitUsd - stopUsd);
+  const lots = BigInt(Math.floor((2_000 / limitUsd) * 10 ** btc.baseLotDecimals));
+  const placed = await chain.send(
+    [
+      setOrderIx(max, tm, btc, {
+        bid: true,
+        lots,
+        limitTicks: priceToTicks(btc, limitUsd),
+        stopTicks: priceToTicks(btc, stopUsd),
+        trailBps: 0,
+        tpTicks: priceToTicks(btc, tpUsd),
+        tpBps: 5_000,
+        trailAfterR: false,
+        reason: StopReason.Manual,
+      }),
+    ],
+    max,
+  );
+  const book = decodeOrders((await chain.data(tm.orders))!);
+  check("limit buy kept by Tilt (nothing on the book yet)", placed.ok && book.entries.length === 1, link(placed));
+  await move(-0.8);
+  let size = 0n;
+  for (let i = 0; i < 12 && size === 0n; i++) {
+    await sleep(5_000);
+    size = (await viewAsset(rpc, cfg.env, tm.traderAccount, btc.assetId, max.address)).baseLots;
+  }
+  const st = decodeStops((await chain.data(tm.stops))!);
+  const e = st.entries[0];
+  check(
+    "keeper filled the limit at the dip, with its stop and take-profit",
+    size > 0n && decodeOrders((await chain.data(tm.orders))!).entries.length === 0 && !!e && e.tpTicks > 0n,
+    `base lots ${size}, stop ${e?.triggerTicks} tp ${e?.tpTicks}`,
+  );
+  await move(Number(((tpUsd / (pb * btcFactor) - 1) * 100 + 0.3).toFixed(3)));
+  let after = size;
+  for (let i = 0; i < 12 && after === size; i++) {
+    await sleep(5_000);
+    after = (await viewAsset(rpc, cfg.env, tm.traderAccount, btc.assetId, max.address)).baseLots;
+  }
+  check("keeper took profit on about half, the rest keeps its stop", after > 0n && after < size && after * 10n >= size * 4n, `${size} → ${after} lots`);
+  // Back under the entry, still above the stop: Max closes the rest at a loss himself.
+  await move(Number(((limitUsd * 0.993 / (pb * btcFactor) - 1) * 100).toFixed(3)));
+  const pNow = (await prices()).BTC;
+  const closeRest = await chain.send(
+    [setComputeUnitLimitIx(1_000_000), placeMarketOrderIx(max, tm, cfg.env, btc, marketOrder(btc, Side.Ask, after, pNow * 0.97, true))],
+    max,
+    { skipPreflight: true },
+  );
+  const okEv = parseTiltEvents(closeRest.logs).find((x) => x.kind === "OK");
+  check("a losing close starts the cooling-off", closeRest.ok && Number(okEv?.fields.realized) < 0 && Number(okEv?.fields.cooldown_until) > 0, `realized ${okEv?.fields.realized} — ${link(closeRest)}`);
+  const revenge = await chain.send(
+    [setComputeUnitLimitIx(1_000_000), placeMarketOrderIx(max, tm, cfg.env, btc, marketOrder(btc, Side.Bid, lots, pNow * 1.01))],
+    max,
+    { skipPreflight: true },
+  );
+  const why = explainFailure(revenge.logs);
+  check("the revenge trade is refused while cooling off (6013)", !revenge.ok && why.code === 6013, `${why.title} — ${link(revenge)}`);
+  const m = decodeMandate((await chain.data(tm.mandate))!);
+  check("the mandate records the pause on-chain", m.cooldownUntil > 0, `until ${m.cooldownUntil}`);
+  await api("/price", { symbol: "BTC", pct: Number(((1 / btcFactor - 1) * 100).toFixed(4)) });
 }
 
 // Leave the market where we found it.
