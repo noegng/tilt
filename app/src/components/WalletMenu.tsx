@@ -13,8 +13,8 @@ export function WalletMenu({ tilt }: { tilt: Tilt }) {
       </summary>
       <div className="wallet-pop">
         <p className="small muted">
-          Sign with your own wallet: it only signs, on this demo network, with fake USDC. It may warn that it cannot simulate the
-          transaction: its own network is not this one.
+          Your own wallet only signs here, with fake USDC. Phantom checks every transaction against mainnet, where this demo
+          network’s accounts do not exist, so it flags the site and blocks the signature. The demo wallet signs everything.
         </p>
         {others.map((w) => (
           <button key={w.name} className="wallet-opt" onClick={() => tilt.actions.switchWallet(w)}>
