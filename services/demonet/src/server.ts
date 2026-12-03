@@ -112,6 +112,11 @@ export function startServer(ops: Ops, cfg: ServerConfig, port: number, host = "1
         if (!ops.seeded) throw new HttpError(503, "demo network is starting");
         return json(res, 200, await ops.liqMap(symbol));
       }
+      if (req.method === "GET" && path === "/candles") {
+        const symbol = new URL(req.url ?? "/", "http://x").searchParams.get("symbol") ?? "";
+        if (!MARKETS.some((m) => m.symbol === symbol)) throw new HttpError(400, "unknown symbol");
+        return json(res, 200, await ops.candles(symbol));
+      }
       if (req.method === "GET" && path === "/usage") {
         // Counts only (no addresses): people's browsers vs. our own scripted and headless runs.
         return json(res, 200, ops.usage.summary());

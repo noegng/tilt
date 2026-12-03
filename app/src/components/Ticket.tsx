@@ -1,17 +1,15 @@
 import { Side } from "@tilt/client";
 import { useEffect, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
-import { LiqMap } from "./LiqMap.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
 import type { Tilt } from "../useTilt.ts";
 
 const MULTIPLES = [1, 3, 5, 10, 20];
 
-export function Ticket({ tilt }: { tilt: Tilt }) {
+export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: string; onProjected: (liqUsd: number | null) => void }) {
   const cfg = tilt.cfg!;
   const s = tilt.snap!;
   const m = s.mandate!;
-  const [symbol, setSymbol] = useState("SOL");
   const [side, setSide] = useState<Side>(Side.Bid);
   const [multiple, setMultiple] = useState(3);
   const market = cfg.markets.find((x) => x.symbol === symbol)!;
@@ -71,6 +69,9 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
   const v = fresh?.verdict ?? null;
   const f = fresh?.funding ?? null;
 
+  const projected = v && v.ok ? (v.liquidationUsd ?? null) : null;
+  useEffect(() => onProjected(projected), [projected, onProjected]);
+
   const label = `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`;
   const busy = tilt.busy === `order-${symbol}`;
 
@@ -78,26 +79,12 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
     <>
       <section className="card ticket">
         <div className="card-head">
-          <h2>Market order</h2>
-          <span className="muted small">
-            goes through the Tilt program, never direct
-          </span>
+          <h2>Market order · {symbol}-PERP</h2>
+          <span className="muted small">through the Tilt program</span>
         </div>
-        <div className="tabs">
-          {cfg.markets.map((x) => (
-            <button
-              key={x.symbol}
-              className={`tab ${x.symbol === symbol ? "on" : ""}`}
-              onClick={() => setSymbol(x.symbol)}
-            >
-              {x.symbol}-PERP{" "}
-              <span className="muted">{price(tilt.priceOf(x.symbol))}</span>
-              {!m.active.markets.includes(x.assetId) ? (
-                <span className="tag">not in mandate</span>
-              ) : null}
-            </button>
-          ))}
-        </div>
+        {!m.active.markets.includes(market.assetId) ? (
+          <div className="banner warn small">{symbol}-PERP is not in your mandate: the program refuses new risk on it.</div>
+        ) : null}
         <div className="seg">
           <button
             className={`seg-btn long ${side === Side.Bid ? "on" : ""}`}
@@ -264,11 +251,7 @@ export function Ticket({ tilt }: { tilt: Tilt }) {
           {busy ? "Sending…" : label}
         </button>
       </section>
-      <LiqMap
-        symbol={symbol}
-        mine={pos?.liquidationUsd ?? null}
-        projected={v && v.ok ? v.liquidationUsd : null}
-      />
+
     </>
   );
 }

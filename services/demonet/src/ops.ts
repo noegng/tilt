@@ -20,6 +20,7 @@ import { flightBuilderState, flightGlobalState } from "@tilt/client";
 import type { Chain, Sent } from "./chain.ts";
 import { Usage } from "./usage.ts";
 import { ladder, makerLevelsData, nextOracleTimestamp, oracleUpdateData, splineUpdateData } from "./encode.ts";
+import { type Candle, PriceHistory, fetchCandles, fetchMids, mergeCandles, moveOffset } from "./feed.ts";
 import { ENV, FIXTURE, INITIAL_PRICES, MARKETS, MINTS, type Keys, findInstruction, market, toInstruction } from "./fixture.ts";
 
 export const USDC = 1_000_000n;
@@ -31,7 +32,15 @@ export const MAX_MOVE_PCT = 10;
 export const PRICE_BAND = { min: 0.5, max: 1.5 };
 
 /** seededGenesis: set only when seeding ran to the end on that genesis (an interrupted one is resumed). */
-type State = { genesisHash: string; prices: Record<string, number>; lastOracleTs: string; seededGenesis?: string };
+type State = {
+  genesisHash: string;
+  prices: Record<string, number>;
+  lastOracleTs: string;
+  seededGenesis?: string;
+  /** Last real market prices, and the demo buttons' factor on top of them. */
+  real?: Record<string, number>;
+  offsets?: Record<string, number>;
+};
 
 export type Log = (msg: string, extra?: Record<string, unknown>) => void;
 
@@ -41,6 +50,11 @@ export class Ops {
   seeded = false;
   lastKeeper: { at: number; ok: boolean; signature?: string; error?: string } | null = null;
   private ticks = 0;
+  readonly history: PriceHistory;
+  private quotedAt: Record<string, number> = {};
+  private feedDown = false;
+  private priceTicks = 0;
+  private external = new Map<string, { at: number; candles: Promise<Candle[]> }>();
 
   readonly chain: Chain;
   readonly keys: Keys;
@@ -52,6 +66,15 @@ export class Ops {
     this.keys = keys;
     this.statePath = statePath;
     this.usage = new Usage(statePath ? statePath.replace(/\.json$/, "") + "-usage.json" : null);
+    this.history = new PriceHistory();
+    const hp = this.historyPath();
+    if (hp && existsSync(hp)) {
+      try {
+        this.history = PriceHistory.from(JSON.parse(readFileSync(hp, "utf8")));
+      } catch {
+        /* corrupt history: start fresh */
+      }
+    }
     this.log = log ?? ((m, e) => console.log(JSON.stringify({ t: new Date().toISOString(), m, ...e })));
   }
 
@@ -66,6 +89,10 @@ export class Ops {
     const k = this.keys.bySeed.get(seed);
     if (!k) throw new Error(`no key ${seed}`);
     return k;
+  }
+
+  private historyPath(): string | null {
+    return this.statePath ? this.statePath.replace(/\.json$/, "") + "-prices.json" : null;
   }
 
   private save() {
@@ -84,7 +111,11 @@ export class Ops {
       }
     }
     if (this.state.genesisHash !== genesisHash) {
-      this.state = { genesisHash, prices: { ...INITIAL_PRICES }, lastOracleTs: "0" };
+      // A fresh network starts at the real market price when the feed answers.
+      const real = await fetchMids();
+      this.state = { genesisHash, prices: real ? { ...real } : { ...INITIAL_PRICES }, lastOracleTs: "0" };
+      if (real) this.state.real = real;
+      this.history.clear();
       this.save();
     }
   }
@@ -239,15 +270,71 @@ export class Ops {
   async movePrice(symbol: string, pct: number): Promise<{ priceUsd: number; signatures: string[] }> {
     const m = market(symbol);
     if (!Number.isFinite(pct) || Math.abs(pct) > MAX_MOVE_PCT) throw new RangeError(`pct must be within ±${MAX_MOVE_PCT}`);
-    const initial = INITIAL_PRICES[m.symbol];
-    const next = this.state.prices[m.symbol] * (1 + pct / 100);
-    const bounded = Math.min(initial * PRICE_BAND.max, Math.max(initial * PRICE_BAND.min, next));
-    this.state.prices[m.symbol] = Number(bounded.toPrecision(8));
+    const real = this.state.real?.[m.symbol];
+    if (real) {
+      // On top of the real market: the move persists as a factor the feed keeps applying.
+      const offsets = (this.state.offsets ??= {});
+      offsets[m.symbol] = moveOffset(offsets[m.symbol] ?? 1, pct);
+      this.state.prices[m.symbol] = Number((real * offsets[m.symbol]).toPrecision(8));
+    } else {
+      const initial = INITIAL_PRICES[m.symbol];
+      const next = this.state.prices[m.symbol] * (1 + pct / 100);
+      const bounded = Math.min(initial * PRICE_BAND.max, Math.max(initial * PRICE_BAND.min, next));
+      this.state.prices[m.symbol] = Number(bounded.toPrecision(8));
+    }
     const a = await this.refreshPrices();
+    if (a.ok) this.history.record(m.symbol, Date.now(), this.state.prices[m.symbol]);
     const b = await this.requote(m.symbol);
+    if (b.ok) this.quotedAt[m.symbol] = this.state.prices[m.symbol];
     if (!a.ok || !b.ok) throw new Error("price move failed on-chain");
     this.log("price moved", { symbol, pct, price: this.state.prices[m.symbol] });
     return { priceUsd: this.state.prices[m.symbol], signatures: [a.signature, b.signature] };
+  }
+
+  /**
+   * Every ~10 s: follow the real market (times the demo factor), refresh the oracle,
+   * record the price, and re-quote a market once it drifted 0.2 % from its last quote.
+   * The fetch runs outside the queue; if the feed is down, prices stay where they are.
+   */
+  async priceTick(): Promise<void> {
+    if (!this.seeded) return;
+    const real = await fetchMids();
+    if (!real) {
+      if (!this.feedDown) this.log("price feed unavailable: prices frozen");
+      this.feedDown = true;
+      return;
+    }
+    if (this.feedDown) this.log("price feed back");
+    this.feedDown = false;
+    await this.serial(async () => {
+      this.state.real = real;
+      for (const m of MARKETS) {
+        const f = this.state.offsets?.[m.symbol] ?? 1;
+        this.state.prices[m.symbol] = Number((real[m.symbol] * f).toPrecision(8));
+      }
+      const r = await this.refreshPrices();
+      if (!r.ok) return;
+      const now = Date.now();
+      for (const m of MARKETS) this.history.record(m.symbol, now, this.state.prices[m.symbol]);
+      for (const m of MARKETS) {
+        const q = this.quotedAt[m.symbol];
+        if (!q || Math.abs(this.state.prices[m.symbol] / q - 1) > 0.002) {
+          if ((await this.requote(m.symbol)).ok) this.quotedAt[m.symbol] = this.state.prices[m.symbol];
+        }
+      }
+    });
+    const hp = this.historyPath();
+    if (hp && this.priceTicks++ % 6 === 0) writeFileSync(hp, JSON.stringify(this.history.toJSON()));
+  }
+
+  /** 1 min candles: the real market's before we started recording, then the demo's own prices. */
+  async candles(symbol: string): Promise<{ candles: Candle[]; source: string }> {
+    let ext = this.external.get(symbol);
+    if (!ext || Date.now() - ext.at > 60_000) {
+      ext = { at: Date.now(), candles: fetchCandles(symbol, 360).catch(() => []) };
+      this.external.set(symbol, ext);
+    }
+    return { candles: mergeCandles(await ext.candles, this.history.candles(symbol)), source: "hyperliquid mids + demo moves" };
   }
 
   /** Demo wallets whose owner has since signed a mandate (the mandate account exists). */

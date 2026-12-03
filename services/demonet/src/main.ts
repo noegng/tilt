@@ -36,5 +36,12 @@ await ops.serial(() => ops.seedIfNeeded());
 const loop = async () => {
   await ops.serial(() => ops.keeperTick());
   setTimeout(loop, keeperSecs * 1_000);
+
+const priceSecs = Number(env("PRICE_SECS", "10"));
+const priceLoop = async () => {
+  await ops.priceTick().catch((e) => ops.log("price tick error", { error: String(e) }));
+  setTimeout(priceLoop, priceSecs * 1_000);
+};
+setTimeout(priceLoop, priceSecs * 1_000);
 };
 setTimeout(loop, keeperSecs * 1_000);

@@ -7,6 +7,8 @@ export type Health = {
   lastKeeper: { at: number; ok: boolean } | null;
 };
 
+export type Candle = { t: number; o: number; h: number; l: number; c: number };
+
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method: body ? "POST" : "GET",
@@ -23,5 +25,6 @@ export const api = {
   health: () => call<Health>("/health"),
   prepare: (owner: string) => call<{ ownerUsdc: string; signature: string }>("/prepare", { owner }),
   liqmap: (symbol: string) => call<LiqMap>(`/liqmap?symbol=${encodeURIComponent(symbol)}`),
+  candles: (symbol: string) => call<{ candles: Candle[]; source: string }>(`/candles?symbol=${encodeURIComponent(symbol)}`),
   price: (symbol: string, pct: number) => call<{ priceUsd: number }>("/price", { symbol, pct }),
 };

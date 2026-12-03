@@ -196,3 +196,21 @@ export async function readAccount(
     positions,
   };
 }
+
+/**
+ * The price at which today's loss reaches the mandate's limit, for one open position,
+ * with the program's rule: loss = (day start equity + net flows) − equity. Before the
+ * day's first order the base is today's equity. Null without a position or if the
+ * day is already locked.
+ */
+export function lockPriceUsd(s: AccountSnapshot, pos: Position | null, nowUnix: number, daySecs: number): number | null {
+  const m = s.mandate;
+  if (!m || !pos || pos.size === 0 || !(pos.markUsd > 0)) return null;
+  const today = Math.floor(nowUnix / daySecs);
+  const base = m.dayIndex === today ? Number(m.dayStartEquity + m.dayNetFlows) / 1e6 : s.equityUsd;
+  if (!(base > 0)) return null;
+  const remaining = (base * m.active.maxDailyLossBps) / 10_000 - (base - s.equityUsd);
+  if (remaining <= 0) return null;
+  const p = pos.markUsd - remaining / pos.size;
+  return p > 0 ? p : null;
+}

@@ -14,10 +14,11 @@ Hugo trades SOL perps. He has rules: never above 5x, stop for the day after losi
 
 1. Open https://tilt-umber.vercel.app/. A demo wallet is created in your browser with SOL for fees and 10,000 fake USDC.
 2. **My mandate**: keep 5x and 3% per day, click *Sign my mandate and deposit 1,000 USDC*. Your Phoenix account now belongs to the Tilt program, not to your wallet.
-3. **Before you click**: pick SOL, Long, 3x. Before signing you see the expected fill on the real order book, the funding rate, Tilt's 1 bp fee, **the program's own verdict** and **your liquidation price after the order**, plus a map of where every other trader on the market would be liquidated.
-4. Send it: accepted. Try 20x: **refused by the program**, and the refusal is recorded on-chain.
-5. Use the demo price buttons to drop SOL. Once the day's loss passes 3%, any new risk is refused, the 20x revenge trade included. Closing still works.
-6. *Bypass Tilt*: send the order straight to Phoenix with your wallet, as a tilted trader would from a terminal. **Refused too.**
+3. **The chart**: live SOL candles (the demo network follows the real market). On the price axis: the price at which **your mandate locks the day**, your liquidation, and every other Phoenix trader's liquidation stacked where it happens.
+4. **Before you click**: Long, 3x. Before signing you see the expected fill on the real order book, the funding rate, Tilt's 1 bp fee, **the program's own verdict** and **your liquidation price after the order**.
+5. Send it: accepted. Try 20x: **refused by the program**, and the refusal is recorded on-chain.
+6. Use the demo price buttons to drop SOL. Once the day's loss passes 3%, any new risk is refused, the 20x revenge trade included. Closing still works.
+7. *Bypass Tilt*: send the order straight to Phoenix with your wallet, as a tilted trader would from a terminal. **Refused too.**
 
 ## Early feedback
 
@@ -44,7 +45,7 @@ Hugo trades SOL perps. He has rules: never above 5x, stop for the day after losi
 | A real user and a real problem | top of this page, [Early feedback](#early-feedback) | the Stanford/Columbia study (96% of liquidated volume, $1.11B lost); traders' answers and real usage counts |
 | An end-to-end demo that works | [Try it](#try-it-judge-path), live link | the 19-step script below passes on the public URL; every refusal links to its transaction |
 | A reason to be on Solana | [Why Solana](#why-solana) | the rule binds because a Phoenix account can be owned by a program that reads the real margin in the same transaction |
-| Quality of execution | [How it works](#how-it-works), [Status](#status-honest) | 42 Rust tests, 17 client tests, 9 service tests; real Phoenix mainnet programs in tests and in the demo |
+| Quality of execution | [How it works](#how-it-works), [Status](#status-honest) | 42 Rust tests, 22 client tests, 22 service tests; real Phoenix mainnet programs in tests and in the demo |
 
 ## Why Solana
 
@@ -65,7 +66,8 @@ And because positions are on-chain, the liquidation map is exact: every trader a
 | Daily loss lock that deposits cannot game | Hawkeye equity, net flows tracked by the program | `rules.rs`, `state.rs` |
 | Withdraw only to the owner's wallet | Phoenix `Withdraw` to the guard's token account, then a token transfer to the owner, both signed by the PDA | `processor.rs` (`withdraw`) |
 | "Before you click": quote, funding, verdict, post-trade liquidation | Hawkeye `ViewOrderQuote`, `ViewFunding`, `ViewLiquidationPrice` + simulation of the real Tilt transaction | `packages/tilt-client/src/preview.ts` |
-| Exact liquidation map | every Phoenix trader account (`getProgramAccounts`) + Hawkeye per trader | `packages/tilt-client/src/liqmap.ts` |
+| Exact liquidation map, drawn on the price chart | every Phoenix trader account (`getProgramAccounts`) + Hawkeye per trader | `packages/tilt-client/src/liqmap.ts`, `app/src/components/PriceChart.tsx` |
+| "Mandate locks the day" price line | the program's daily-loss rule solved for price | `packages/tilt-client/src/views.ts` (`lockPriceUsd`) |
 | Revenue: 1 bp builder fee | **Phoenix Flight** `ProxyInstruction`, optional route checked by the program | `programs/tilt/src/cpi.rs` (`flight_market_order`) |
 
 ```
@@ -75,7 +77,7 @@ And because positions are on-chain, the liquidation map is exact: every trader a
                      └─ Mandate account: limits, pending loosening, day start equity, net flows
  browser app (React, on Vercel) ─ simulates the exact tx + Hawkeye views before you click
  demo network: solana-test-validator with the real Phoenix mainnet programs + an ops service
-               (oracle keeper, maker ladder, 18 ordinary traders, Flight builder, faucet, usage count)
+               (oracle following the real market, maker ladder, 18 ordinary traders, Flight builder, faucet, usage count)
 ```
 
 The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/api node services/demonet/scripts/e2e.ts` (19 checks).
@@ -83,9 +85,9 @@ The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/ap
 ## Status (honest)
 
 - **Works, tested:** everything in the judge path, on a local validator running the **real Phoenix mainnet programs** (Eternal, Hawkeye, Ember, Flight), and on the public demo network.
-- **Tests:** 42 Rust tests (23 rules unit tests; 14 invariant tests and 4 Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 17 TypeScript client tests (byte-for-byte contract with the Rust side), 9 service tests, and the end-to-end script.
+- **Tests:** 42 Rust tests (23 rules unit tests; 14 invariant tests and 4 Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 22 TypeScript client tests (byte-for-byte contract with the Rust side), 22 service tests, and the end-to-end script.
 - **Not on mainnet.** The program is not deployed to mainnet and has not been audited. On mainnet a Flight builder must be onboarded by Phoenix, and the treasury key would be a real one (on the demo network the builder key is public and deterministic).
-- **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`), prices are moved by a demo control, funding is 0. The demo network restarts from scratch if its validator restarts; the usage count is kept across restarts.
+- **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`); the oracle follows the real market every 10 s (Hyperliquid's public mid prices, the venue of the study above), and the demo buttons shift it by a bounded factor (0.5x to 1.5x); if the feed is unreachable, prices freeze. Funding is 0. The demo network restarts from scratch if its validator restarts; the usage count is kept across restarts.
 - **Known Phoenix constraint:** right after a deposit, Phoenix blocks collateral transfers for ~150 slots, and so Flight's fee transfer. The client then sends the order directly to Phoenix, without the fee, instead of failing (`routeOrder`).
 - **Fees:** the study above finds fees are retail's largest cost. Tilt's fee is 1 bp, and the mandate targets liquidation losses and revenge trading, not fees.
 - **Liquidation map on mainnet:** it needs an RPC that allows `getProgramAccounts` on Phoenix (to verify).
@@ -116,6 +118,7 @@ Program id: `TiX6EPBiwmSssTqAB3LmdfSuhsEyo25qjcXFSFAVyEy` (demo network).
 ## Prior work and open-source components (declared)
 
 - **Phoenix Rise SDK** (Ellipsis Labs, MIT): Rust crates `phoenix-rise*` 0.14.0, npm `@ellipsis-labs/rise` 0.11.1, the LiteSVM test harness and the localnet fixture used to seed the demo network.
+- **TradingView Lightweight Charts** (Apache-2.0) for the price chart; candles and live prices from Hyperliquid's public info API.
 - **Rise example programs** (MIT): `example-program` (CPI and params pattern) was the starting point for `cpi.rs`; `close-position-and-withdraw` gave the Flight account order. Both are rewritten for Pinocchio.
 - **Preparation spikes** (2026-12-02, before the build): PDA-owned trader account and demo network. They were ported into this repo at the first milestone.
 - Everything else was written during the hackathon.

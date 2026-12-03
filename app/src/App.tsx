@@ -1,9 +1,12 @@
-import { useEffect } from "react";
+import { lockPriceUsd } from "@tilt/client";
+import { useCallback, useEffect, useState } from "react";
 import { AccountCard, Positions } from "./components/Account.tsx";
 import { DemoPanel } from "./components/DemoPanel.tsx";
 import { Journal } from "./components/Journal.tsx";
 import { MandateCard } from "./components/MandateCard.tsx";
 import { Onboarding } from "./components/Onboarding.tsx";
+import { MarketBar } from "./components/MarketBar.tsx";
+import { PriceChart } from "./components/PriceChart.tsx";
 import { Ticket } from "./components/Ticket.tsx";
 import { short } from "./lib/format.ts";
 import { useTilt } from "./useTilt.ts";
@@ -16,6 +19,11 @@ export function App() {
   useEffect(() => {
     if (hasMandate) window.scrollTo({ top: 0 });
   }, [hasMandate]);
+  const [symbol, setSymbol] = useState("SOL");
+  const [projected, setProjected] = useState<number | null>(null);
+  const onProjected = useCallback((x: number | null) => setProjected(x), []);
+  const pos = tilt.snap?.positions.find((x) => x.market.symbol === symbol) ?? null;
+  const lock = tilt.snap?.mandate && tilt.cfg ? lockPriceUsd(tilt.snap, pos, tilt.now, tilt.cfg.daySecs) : null;
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
 
   return (
@@ -48,17 +56,25 @@ export function App() {
 
       {tilt.loaded && tilt.snap?.mandate ? (
         <>
-          <main className="grid">
-            <div className="col">
+          <main className="terminal">
+            <div className="col main-col">
+              <section className="card chart-card">
+                <MarketBar tilt={tilt} symbol={symbol} onSelect={setSymbol} />
+                <PriceChart
+                  symbol={symbol}
+                  live={tilt.priceOf(symbol)}
+                  levels={{ mine: pos?.liquidationUsd ?? null, projected, lock }}
+                />
+              </section>
+              <div className="below">
+                <Positions tilt={tilt} />
+                <Journal tilt={tilt} />
+              </div>
+            </div>
+            <div className="col side-col">
+              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} />
               <MandateCard tilt={tilt} />
               <AccountCard tilt={tilt} />
-            </div>
-            <div className="col">
-              <Ticket tilt={tilt} />
-              <Positions tilt={tilt} />
-            </div>
-            <div className="col">
-              <Journal tilt={tilt} />
             </div>
           </main>
           <DemoPanel tilt={tilt} />
