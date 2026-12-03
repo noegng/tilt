@@ -45,7 +45,7 @@ Hugo trades SOL perps. He has rules: never above 5x, stop for the day after losi
 | A real user and a real problem | top of this page, [Early feedback](#early-feedback) | the Stanford/Columbia study (96% of liquidated volume, $1.11B lost); traders' answers and real usage counts |
 | An end-to-end demo that works | [Try it](#try-it-judge-path), live link | the 19-step script below passes on the public URL; every refusal links to its transaction |
 | A reason to be on Solana | [Why Solana](#why-solana) | the rule binds because a Phoenix account can be owned by a program that reads the real margin in the same transaction |
-| Quality of execution | [How it works](#how-it-works), [Status](#status-honest) | 59 Rust tests, 34 client tests, 24 service tests; real Phoenix mainnet programs in tests and in the demo |
+| Quality of execution | [How it works](#how-it-works), [Status](#status-honest) | 82 Rust tests, 63 client tests, 27 service tests; real Phoenix mainnet programs in tests and in the demo |
 
 ## Why Solana
 
@@ -71,7 +71,14 @@ And because positions are on-chain, the liquidation map is exact: every trader a
 | Stop-loss placed with the order, in the same transaction: the most prudent of 1.5 × the 15-min volatility, beyond a cluster of other traders' liquidations (price often sweeps them, then turns), and the mandate's limit; the screen says which | Hawkeye `ViewMarginForAsset` (mark, position) in the program; candles and the liquidation map in the app | `programs/tilt/src/stops.rs`, `packages/tilt-client/src/stoplevel.ts`, `app/src/components/Ticket.tsx` |
 | Trailing stop that only tightens, enforced on-chain; anyone can trigger it, and a trigger can only close (reduce-only, at most 3 % worse than the mark) | CPI `PlaceMarketOrder` signed by the guard PDA | `processor.rs` (`set_stop`, `crank_stop`), keeper in `services/demonet/src/stopkeeper.ts` |
 | Drag the stop on the chart, within the allowed range (between the price and the mandate's limit); released, it is sent on-chain | `set_stop` | `app/src/components/PriceChart.tsx` (`StopHandle`) |
-| Partial close (25 / 50 %), close, close all in one transaction | reduce-only market orders | `app/src/useTilt.ts` |
+| Size from the risk: the stop comes from the market, the size makes a stop-out cost what you chose (capped by what is left of today's loss limit and by the mandate's leverage) | Hawkeye equity, the mandate's limits | `packages/tilt-client/src/sizing.ts`, `app/src/components/Ticket.tsx` |
+| Take-profit in R (1.5R, 2R, 3R), on all or half of the position, fired once; the stop keeps protecting the rest | `crank_stop` closes the share, reduce-only, at most 1 % worse than the mark | `programs/tilt/src/stops.rs` (`Crank::TakeProfit`) |
+| Trailing from +1R: the stop stays put until the price has moved one stop distance, then jumps to breakeven and follows | on-chain activation price and breakeven in the stop entry | `stops.rs` (`activate_ticks`, `breakeven_ticks`) |
+| **Limit orders kept by Tilt**, not on the book: when the price reaches the limit, anyone triggers them and the program checks the mandate **at that moment** (day lock, cooling-off, leverage), fills with the stop chosen at entry (held at the mandate's limit if needed), or cancels and records the refusal | CPI `PlaceMarketOrder` (IOC bounded by the limit) signed by the guard; a resting Phoenix order would fill later without Tilt looking | `programs/tilt/src/orders.rs`, `processor.rs` (`set_order`, `crank_order`) |
+| **Cooling-off** chosen in the mandate: after N losing closes within 30 min (by hand, by a stop or a take-profit), the program refuses new risk for 15 min or 1 h; closing stays allowed. Softening it waits for the loosening delay | realized PnL read from Hawkeye before and after each reduction | `rules.rs` (`record_close`, `cooling_off`) |
+| Trade record read on-chain: realized PnL, win rate, average win and loss, stops and take-profits hit, and the orders Tilt refused, by reason | the logs of every transaction that touched the mandate | `packages/tilt-client/src/stats.ts` |
+| Your own wallet (Phantom, Backpack, Solflare) or the demo key | Wallet Standard `solana:signTransaction`, no extra dependency; the wallet only signs | `packages/tilt-client/src/walletstd.ts` |
+| Partial close (25 / 50 %), close, close all in one transaction; pro mode with keyboard shortcuts | reduce-only market orders | `app/src/useTilt.ts` |
 | Revenue: 1 bp builder fee | **Phoenix Flight** `ProxyInstruction`, optional route checked by the program | `programs/tilt/src/cpi.rs` (`flight_market_order`) |
 
 ```
@@ -84,15 +91,17 @@ And because positions are on-chain, the liquidation map is exact: every trader a
                (oracle following the real market, maker ladder, 18 ordinary traders, Flight builder, faucet, usage count)
 ```
 
-The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/api node services/demonet/scripts/e2e.ts` (23 checks).
+The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/api node services/demonet/scripts/e2e.ts` (30 checks).
 
 ## Status (honest)
 
 - **Works, tested:** everything in the judge path, on a local validator running the **real Phoenix mainnet programs** (Eternal, Hawkeye, Ember, Flight), and on the public demo network.
-- **Tests:** 59 Rust tests (rules and stop unit tests; invariant, stop and Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 34 TypeScript client tests (byte-for-byte contract with the Rust side, stop level), 24 service tests, and the end-to-end script.
+- **Tests:** 82 Rust tests (rules, stops and orders unit tests; invariant, stop, take-profit, cooling-off, limit-order and Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 63 TypeScript client tests (byte-for-byte contract with the Rust side, stop level, sizing, stats, wallet adapter), 27 service tests, and the end-to-end script (30 checks).
 - **Stops are Tilt's, not Phoenix's.** Phoenix has a stop-loss instruction, but its trigger instruction has no published builder and its test fixture uses a dedicated executor key; we could not make it fire on the demo network. Tilt keeps the stop in its own account and lets anyone trigger it. On the demo network a keeper in the ops service does it; on mainnet anyone could run one (no keeper is deployed).
 - **Not on mainnet.** The program is not deployed to mainnet and has not been audited. On mainnet a Flight builder must be onboarded by Phoenix, and the treasury key would be a real one (on the demo network the builder key is public and deterministic).
 - **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`); the oracle follows the real market every 10 s (Hyperliquid's public mid prices, the venue of the study above), and the demo buttons shift it by a bounded factor (0.5x to 1.5x); if the feed is unreachable, prices freeze. Funding is 0. The demo network restarts from scratch if its validator restarts; the usage count is kept across restarts.
+- **Limit orders fill "at the limit, fees included":** the order is an IOC whose quote budget is bounded by the limit, so on a thin book it can fill a lot short (seen in tests: 24 of 25 lots). It never pays more than the limit.
+- **Real wallets:** discovery and signing are tested against a fake Wallet Standard wallet; signing with Phantom on this custom network is **to verify by hand** (the wallet may warn that it cannot simulate: its own network is not the demo one).
 - **Known Phoenix constraint:** right after a deposit, Phoenix blocks collateral transfers for ~150 slots, and so Flight's fee transfer. The client then sends the order directly to Phoenix, without the fee, instead of failing (`routeOrder`).
 - **Fees:** the study above finds fees are retail's largest cost. Tilt's fee is 1 bp, and the mandate targets liquidation losses and revenge trading, not fees.
 - **Liquidation map on mainnet:** it needs an RPC that allows `getProgramAccounts` on Phoenix (to verify).
