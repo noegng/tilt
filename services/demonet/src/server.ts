@@ -34,6 +34,12 @@ export class RateLimit {
   }
 }
 
+/** Usage counting: a person's browser vs. our own scripts and headless test browsers. */
+export function clientKind(userAgent: string | undefined): "browser" | "automated" {
+  if (!userAgent || /HeadlessChrome|^node|undici|curl|bot|python/i.test(userAgent)) return "automated";
+  return /Mozilla\//.test(userAgent) ? "browser" : "automated";
+}
+
 export function demoConfig(c: ServerConfig): DemoConfig {
   return {
     rpcUrl: c.publicRpcUrl,
@@ -106,6 +112,10 @@ export function startServer(ops: Ops, cfg: ServerConfig, port: number, host = "1
         if (!ops.seeded) throw new HttpError(503, "demo network is starting");
         return json(res, 200, await ops.liqMap(symbol));
       }
+      if (req.method === "GET" && path === "/usage") {
+        // Counts only (no addresses): people's browsers vs. our own scripted and headless runs.
+        return json(res, 200, ops.usage.summary());
+      }
       if (req.method === "POST" && path === "/prepare") {
         const b = await body(req);
         let owner;
@@ -117,6 +127,9 @@ export function startServer(ops: Ops, cfg: ServerConfig, port: number, host = "1
         if (!ops.seeded) throw new HttpError(503, "demo network is starting, retry in a minute");
         if (!preparePerOwner.allow(owner) || !prepareGlobal.allow("all")) throw new HttpError(429, "too many requests");
         const r = await ops.serial(() => ops.prepare(owner));
+        const client = clientKind(req.headers["user-agent"]);
+        ops.usage.wallet(owner, client, Date.now());
+        ops.log("usage", { event: "demo-wallet", client });
         return json(res, 200, r);
       }
       if (req.method === "POST" && path === "/price") {

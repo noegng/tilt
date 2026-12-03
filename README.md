@@ -1,56 +1,93 @@
 # Tilt — set your limits cold, the program enforces them hot
 
-**Tilt is an on-chain risk mandate for Phoenix perps.** You sign your limits while you are calm (max leverage, max daily loss, allowed markets). Your Phoenix trader account is then owned by Tilt's program, not by your wallet and not by us. Every order goes through the program, which reads your real margin from Hawkeye in the same transaction and refuses whatever breaks the mandate. Loosening a limit takes time; tightening is immediate; closing is always allowed.
+**Retail traders lose on perps by breaking their own rules after a loss.** On Hyperliquid, manual traders lost **$1.11 billion in 15 months** and account for **96% of the volume liquidated**. They open in the direction of the recent move, chasing the price; being liquidated costs about 20 times the half-spread of a voluntary exit.[^1]
 
-**Live demo (demo network, fake USDC):** https://tilt-umber.vercel.app/
+Hugo trades SOL perps. He has rules: never above 5x, stop for the day after losing 3%. Today he is down 3%, and he opens a 20x long "to win it back". Nothing stops him: his limits are a promise he made to himself, and the apps he uses let him change his mind in one click.
 
-(The app is a static site on Vercel; `/api` and `/rpc` are proxied to the demo network's server, also reachable at https://tilt.46-62-214-3.sslip.io/.)
+**Tilt turns those rules into a contract Hugo cannot break in the heat of the moment.** He signs his limits once, while calm: max leverage, max daily loss, allowed markets. From then on, an order that breaks them is **refused on-chain**, whether it comes from our app, a bot or a terminal. Loosening a rule only takes effect a day later; tightening is immediate; **closing a position and withdrawing his money are always allowed**. Neither Hugo nor we can switch it off on the spot.
 
-> "Tilt", in poker, is what happens after a bad hand: you stop thinking and play anything. On perps, that is the 20x revenge trade after a losing day. Tilt makes the calm you win the argument against the tilted you.
+**Live demo, 2 minutes, nothing to install:** https://tilt-umber.vercel.app/ (demo network, fake USDC, a wallet is created in your browser)
 
-## Try it in 2 minutes (judge path)
+[^1]: Jia, Moallemi, Wang, Zeng (Stanford, Columbia), "Who Loses and Why? Market Microstructure of Perpetual Futures", AFT 2026, [paper](https://drops.dagstuhl.de/storage/00lipics/lipics-vol395-aft2026/LIPIcs.AFT.2026.36/LIPIcs.AFT.2026.36.pdf). On-chain data from Hyperliquid, 27 March 2025 to 30 June 2026, the 10 most traded contracts, 729,540 wallets. Phoenix has the same mechanics (an on-chain order book with leverage and liquidations); Tilt is built to measure the same behaviour there.
+
+## Try it (judge path)
 
 1. Open https://tilt-umber.vercel.app/. A demo wallet is created in your browser with SOL for fees and 10,000 fake USDC.
-2. **My mandate**: keep 5x / 3% per day, click *Sign my mandate and deposit 1,000 USDC*. Your Phoenix account is created **owned by Tilt's PDA**.
-3. **Before you click**: pick SOL, Long, 3x. Before signing you see Hawkeye's quote on the real book, the funding rate, Tilt's 1 bp fee, and **the program's own verdict**, which comes from simulating the exact transaction, plus your **official liquidation price after the order**. Below is the **exact liquidation map**: every Phoenix trader account, read through Hawkeye.
-4. Send it: accepted. Try 20x: refused by the program (`6001 LeverageAboveMandate`), and the refusal is on-chain.
-5. Use the demo price control to drop SOL. Once the day's loss passes 3%, any new risk is refused (`6002 DailyLossLocked`), the 20x revenge trade included. Closing still works.
-6. *Bypass Tilt*: call Phoenix directly with your wallet. It is refused: only Tilt's PDA can trade that account.
+2. **My mandate**: keep 5x and 3% per day, click *Sign my mandate and deposit 1,000 USDC*. Your Phoenix account now belongs to the Tilt program, not to your wallet.
+3. **Before you click**: pick SOL, Long, 3x. Before signing you see the expected fill on the real order book, the funding rate, Tilt's 1 bp fee, **the program's own verdict** and **your liquidation price after the order**, plus a map of where every other trader on the market would be liquidated.
+4. Send it: accepted. Try 20x: **refused by the program**, and the refusal is recorded on-chain.
+5. Use the demo price buttons to drop SOL. Once the day's loss passes 3%, any new risk is refused, the 20x revenge trade included. Closing still works.
+6. *Bypass Tilt*: send the order straight to Phoenix with your wallet, as a tilted trader would from a terminal. **Refused too.**
 
-The whole path is a script too: `API_URL=https://tilt.46-62-214-3.sslip.io/api node services/demonet/scripts/e2e.ts` (18 checks, all green on the public URL on 2026-12-02).
+## Early feedback
 
-## What uses what
+> To be filled with real answers only. Nothing here is invented.
+
+| Who (perps trader, where) | Tried the demo? | Would they sign a mandate? | In their words |
+|---|---|---|---|
+| _pending_ | | | |
+| _pending_ | | | |
+| _pending_ | | | |
+
+**Usage of the public demo**, counted by the demo server and kept apart from our own test runs (scripts and headless browsers): `GET https://tilt-umber.vercel.app/api/usage`. Counting started on 3 December 2026.
+
+| | Demo wallets | Mandates signed |
+|---|---|---|
+| Visitors | _to fill from `/api/usage` at submission_ | |
+
+## How it answers the judging question
+
+"Could this be a real product that people will actually use?"
+
+| What judges look for | Where | Evidence |
+|---|---|---|
+| A real user and a real problem | top of this page, [Early feedback](#early-feedback) | the Stanford/Columbia study (96% of liquidated volume, $1.11B lost); traders' answers and real usage counts |
+| An end-to-end demo that works | [Try it](#try-it-judge-path), live link | the 19-step script below passes on the public URL; every refusal links to its transaction |
+| A reason to be on Solana | [Why Solana](#why-solana) | the rule binds because a Phoenix account can be owned by a program that reads the real margin in the same transaction |
+| Quality of execution | [How it works](#how-it-works), [Status](#status-honest) | 42 Rust tests, 17 client tests, 9 service tests; real Phoenix mainnet programs in tests and in the demo |
+
+## Why Solana
+
+A risk limit in an app is a setting: the trader can switch it off, or trade somewhere else with the same account. Tilt's limit binds for two reasons, both specific to Phoenix on Solana:
+
+- a Phoenix trader account can be **owned by a program** instead of a wallet, so the only way to trade it is through Tilt's rules;
+- Phoenix exposes the **real margin and equity** to other programs **inside the same transaction**, so the rule is checked against the truth at the moment of the trade, not against a cached number.
+
+And because positions are on-chain, the liquidation map is exact: every trader account is read, not estimated.
+
+## How it works
 
 | Feature | Phoenix primitive | Code |
 |---|---|---|
-| Trader account owned by a program (no admin key) | Phoenix trader PDA owned by Tilt's `guard` PDA | `programs/tilt/src/processor.rs` (`init_mandate`) |
-| Mandate checked before and after each order, in the same transaction | CPI `PlaceMarketOrder`, then **Hawkeye** `ViewMargin` / per-asset views | `processor.rs` (`place_market_order`), `rules.rs` |
-| Refusal is Tilt's, not Phoenix's margin (a 20x is refused even if Phoenix would allow it) | pre-check on the order's own size and mark | `rules.rs` (`precheck`), decision #11 |
+| Trader account owned by a program (no admin key) | Phoenix trader account owned by Tilt's `guard` PDA | `programs/tilt/src/processor.rs` (`init_mandate`) |
+| Mandate checked before and after each order, in the same transaction | CPI `PlaceMarketOrder`, then **Hawkeye** `ViewMargin` and per-asset views | `processor.rs` (`place_market_order`), `rules.rs` |
+| Refusal is Tilt's, not Phoenix's margin (a 20x is refused even if Phoenix would allow it) | pre-check on the order's own size and mark | `rules.rs` (`precheck`) |
 | Daily loss lock that deposits cannot game | Hawkeye equity, net flows tracked by the program | `rules.rs`, `state.rs` |
 | Withdraw only to the owner's wallet | Phoenix `Withdraw` to the guard's token account, then a token transfer to the owner, both signed by the PDA | `processor.rs` (`withdraw`) |
 | "Before you click": quote, funding, verdict, post-trade liquidation | Hawkeye `ViewOrderQuote`, `ViewFunding`, `ViewLiquidationPrice` + simulation of the real Tilt transaction | `packages/tilt-client/src/preview.ts` |
 | Exact liquidation map | every Phoenix trader account (`getProgramAccounts`) + Hawkeye per trader | `packages/tilt-client/src/liqmap.ts` |
-| Revenue: 1 bp builder fee | **Phoenix Flight** `ProxyInstruction`, optional route checked by the program | `programs/tilt/src/cpi.rs` (`flight_market_order`), decision #14 |
-
-## Architecture
+| Revenue: 1 bp builder fee | **Phoenix Flight** `ProxyInstruction`, optional route checked by the program | `programs/tilt/src/cpi.rs` (`flight_market_order`) |
 
 ```
  wallet ──signs──▶ Tilt program (Pinocchio) ──CPI──▶ Phoenix Eternal ──▶ order book
                      │   │                    └─(optional) Flight proxy: 1 bp builder fee
                      │   └─ reads Hawkeye (margin, equity, liquidation) in the same tx
                      └─ Mandate account: limits, pending loosening, day start equity, net flows
- browser app (React) ─ simulates the exact tx + Hawkeye views before you click
+ browser app (React, on Vercel) ─ simulates the exact tx + Hawkeye views before you click
  demo network: solana-test-validator with the real Phoenix mainnet programs + an ops service
-               (oracle keeper, maker ladder, 18 ordinary traders, Flight builder, faucet)
+               (oracle keeper, maker ladder, 18 ordinary traders, Flight builder, faucet, usage count)
 ```
+
+The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/api node services/demonet/scripts/e2e.ts` (19 checks).
 
 ## Status (honest)
 
 - **Works, tested:** everything in the judge path, on a local validator running the **real Phoenix mainnet programs** (Eternal, Hawkeye, Ember, Flight), and on the public demo network.
-- **Tests:** 42 Rust tests (23 rules unit tests; 14 invariant tests and 4 Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 17 TypeScript client tests (byte-for-byte contract with the Rust side), 7 service tests, and the 18-step end-to-end script.
-- **Not on mainnet.** The program is not deployed to mainnet. On mainnet a Flight builder must be onboarded by Phoenix, and the treasury key would be a real one (on the demo network the builder key is public and deterministic).
-- **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`), prices are moved by a demo control, funding is 0.
+- **Tests:** 42 Rust tests (23 rules unit tests; 14 invariant tests and 4 Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 17 TypeScript client tests (byte-for-byte contract with the Rust side), 9 service tests, and the end-to-end script.
+- **Not on mainnet.** The program is not deployed to mainnet and has not been audited. On mainnet a Flight builder must be onboarded by Phoenix, and the treasury key would be a real one (on the demo network the builder key is public and deterministic).
+- **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`), prices are moved by a demo control, funding is 0. The demo network restarts from scratch if its validator restarts; the usage count is kept across restarts.
 - **Known Phoenix constraint:** right after a deposit, Phoenix blocks collateral transfers for ~150 slots, and so Flight's fee transfer. The client then sends the order directly to Phoenix, without the fee, instead of failing (`routeOrder`).
+- **Fees:** the study above finds fees are retail's largest cost. Tilt's fee is 1 bp, and the mandate targets liquidation losses and revenge trading, not fees.
 - **Liquidation map on mainnet:** it needs an RPC that allows `getProgramAccounts` on Phoenix (to verify).
 
 ## Run it locally
@@ -70,7 +107,7 @@ services/demonet/scripts/local-validator.sh /tmp/tilt-ledger      # validator wi
 
 - `programs/tilt`: the on-chain program (Pinocchio), rules, invariant tests, Flight tests, contract fixture generator.
 - `packages/tilt-client`: TypeScript client (instructions, decoding, Hawkeye views, preview, liquidation map).
-- `services/demonet`: the demo network operator and the end-to-end script.
+- `services/demonet`: the demo network operator, usage count and the end-to-end script.
 - `app`: the React app (`app/scripts/vercel-output.sh` builds the prebuilt Vercel output).
 - `fixtures/tilt-contract.json`: the Rust ↔ TypeScript contract, generated by the Rust tests.
 

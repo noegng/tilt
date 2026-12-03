@@ -190,6 +190,12 @@ if (cfg.flightBuilder) {
   check("demo config exposes Tilt's Flight builder", false);
 }
 
+// 9. Usage is counted apart from our own runs: this script is "ours", never a visitor.
+{
+  const u = await api<{ visitors: { wallets: number }; ours: { wallets: number; mandates: number } }>("/usage");
+  check("usage counts this run as ours, not as a visitor", u.ours.wallets >= 1, `visitors ${u.visitors.wallets} wallets · ours ${u.ours.wallets} wallets / ${u.ours.mandates} mandates`);
+}
+
 // Leave the market where we found it.
 await api("/price", { symbol: "SOL", pct: Number(((1 / (1 - 0.012) - 1) * 100).toFixed(4)) });
 

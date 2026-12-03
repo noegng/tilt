@@ -18,6 +18,7 @@ import {
 import { BUILDER_FEE_BPS, CROWD, builderSigner, crowdOrderIx, crowdSetupIxs, crowdSigner, flightInitIx, registerBuilderIx } from "./crowd.ts";
 import { flightBuilderState, flightGlobalState } from "@tilt/client";
 import type { Chain, Sent } from "./chain.ts";
+import { Usage } from "./usage.ts";
 import { ladder, makerLevelsData, nextOracleTimestamp, oracleUpdateData, splineUpdateData } from "./encode.ts";
 import { ENV, FIXTURE, INITIAL_PRICES, MARKETS, MINTS, type Keys, findInstruction, market, toInstruction } from "./fixture.ts";
 
@@ -44,10 +45,12 @@ export class Ops {
   readonly keys: Keys;
   readonly statePath: string | null;
   readonly log: Log;
+  readonly usage: Usage;
   constructor(chain: Chain, keys: Keys, statePath: string | null, log?: Log) {
     this.chain = chain;
     this.keys = keys;
     this.statePath = statePath;
+    this.usage = new Usage(statePath ? statePath.replace(/\.json$/, "") + "-usage.json" : null);
     this.log = log ?? ((m, e) => console.log(JSON.stringify({ t: new Date().toISOString(), m, ...e })));
   }
 
@@ -240,6 +243,17 @@ export class Ops {
     return { priceUsd: this.state.prices[m.symbol], signatures: [a.signature, b.signature] };
   }
 
+  /** Demo wallets whose owner has since signed a mandate (the mandate account exists). */
+  async countMandates(): Promise<void> {
+    const owners = this.usage.waitingForMandate().slice(-100);
+    if (!owners.length) return;
+    const mandates = await Promise.all(owners.map(async (o) => (await tiltAccounts(address(o), MINTS.phoenix)).mandate));
+    const { value } = await this.chain.rpc.getMultipleAccounts(mandates, { encoding: "base64", dataSlice: { offset: 0, length: 0 } }).send();
+    value.forEach((acc, i) => {
+      if (acc) this.usage.mandate(owners[i], Date.now());
+    });
+  }
+
   /** Every ~30 s: re-seed after a validator reset, refresh oracles; re-quote every 10th tick. */
   async keeperTick(): Promise<void> {
     try {
@@ -251,6 +265,7 @@ export class Ops {
         await this.seedIfNeeded();
       }
       const r = await this.refreshPrices();
+      await this.countMandates().catch((e) => this.log("usage error", { error: String(e) }));
       if (this.ticks++ % 10 === 0) for (const m of MARKETS) await this.requote(m.symbol);
       this.lastKeeper = { at: Date.now(), ok: r.ok, signature: r.signature };
     } catch (e) {
