@@ -318,7 +318,7 @@ export function useTilt() {
       let r = await sendStop(plan ? stopTicks(m, plan.priceUsd, long) : 0n);
       let placedUsd = plan?.priceUsd ?? 0;
       // Asked a hair past the mandate's limit (our estimate vs the program's): take the program's own limit.
-      const refused = !r.ok && plan ? parseTiltEvents(r.logs).find((e) => e.kind === "REFUSED" && e.fields.code === "6010") : undefined;
+      const refused = !r.ok && plan ? parseTiltEvents(r.logs).find((e) => e.kind === "REFUSED" && ["6009", "6010"].includes(e.fields.code)) : undefined;
       if (refused?.fields.cap) {
         const cap = BigInt(refused.fields.cap) + (long ? 1n : -1n);
         r = await sendStop(cap);

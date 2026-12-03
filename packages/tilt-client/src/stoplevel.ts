@@ -120,3 +120,21 @@ export function capAfterOrder(input: {
   const p = markUsd - remaining / sizeAfter;
   return p > 0 ? p : null;
 }
+
+/** Gap kept between a stop and the price, so it does not fire on the next tick. */
+const PRICE_GAP = 0.0005;
+
+/**
+ * A stop the trader typed or dragged: past the mandate's limit it is held at the limit,
+ * on the wrong side of the price it is held just before the price. Never dropped.
+ */
+export function clampStop(
+  priceUsd: number,
+  o: { long: boolean; markUsd: number; capUsd: number | null },
+): { priceUsd: number; held: "mandate" | "price" | null } {
+  const { long, markUsd: mark, capUsd: cap } = o;
+  const edge = mark * (long ? 1 - PRICE_GAP : 1 + PRICE_GAP);
+  if (long ? priceUsd > edge : priceUsd < edge) return { priceUsd: edge, held: "price" };
+  if (cap !== null && (long ? priceUsd < cap : priceUsd > cap)) return { priceUsd: cap, held: "mandate" };
+  return { priceUsd, held: null };
+}

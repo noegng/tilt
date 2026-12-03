@@ -1341,3 +1341,6 @@ input[type="range"] {
   background: var(--warn);
   color: #1a1408;
 }
+.warn-text {
+  color: var(--warn);
+}

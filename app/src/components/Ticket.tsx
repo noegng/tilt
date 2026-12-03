@@ -1,4 +1,4 @@
-import { Side, StopReason, capAfterOrder, suggestStop } from "@tilt/client";
+import { Side, StopReason, capAfterOrder, clampStop, suggestStop } from "@tilt/client";
 import { useEffect, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
@@ -132,18 +132,22 @@ export function Ticket({
   useEffect(() => {
     if (draggedStop) setManual(draggedStop.price.toFixed(draggedStop.price >= 1000 ? 0 : 2));
   }, [draggedStop]);
-  const manualN = manual === null ? null : Number(manual);
-  const stopPrice = manualN ?? suggestion?.priceUsd ?? null;
-  const stopProblem =
-    manualN === null || !suggestion
-      ? null
-      : !(manualN > 0)
-        ? "Enter a price"
-        : longAfter
-          ? manualN >= p ? "A long's stop goes below the price" : cap && manualN < cap ? `Looser than your mandate: lowest ${price(cap)}` : null
-          : manualN <= p ? "A short's stop goes above the price" : cap && manualN > cap ? `Looser than your mandate: highest ${price(cap)}` : null;
+  // A typed price past the limits is held at the limit; an unreadable one falls back to
+  // the suggestion. With the stop on, the order never leaves without one.
+  const typed = manual === null ? null : Number(manual);
+  const manualN = typed !== null && typed > 0 && p > 0 ? typed : null;
+  const held = manualN !== null ? clampStop(manualN, { long: longAfter, markUsd: p, capUsd: cap }) : null;
+  const stopPrice = held?.priceUsd ?? suggestion?.priceUsd ?? null;
+  const stopNote =
+    manual !== null && manualN === null
+      ? "Not a price: the suggested stop is used"
+      : held?.held === "mandate"
+        ? `Held at your mandate's limit, ${price(held.priceUsd)}: a stop can be tighter, never looser`
+        : held?.held === "price"
+          ? `Held just ${longAfter ? "below" : "above"} the price, ${price(held.priceUsd)}`
+          : null;
   const plan: StopPlan | null =
-    autoStop && suggestion && stopPrice && !stopProblem
+    autoStop && suggestion && stopPrice
       ? {
           priceUsd: stopPrice,
           trailBps: trailing ? Math.max(10, Math.round((Math.abs(p - stopPrice) / p) * 10_000)) : 0,
@@ -238,6 +242,11 @@ export function Ticket({
                     aria-label="Stop price"
                     value={manual ?? suggestion.priceUsd.toFixed(p >= 1000 ? 0 : 2)}
                     onChange={(e) => setManual(e.target.value)}
+                    onBlur={() => {
+                      if (manual === null) return;
+                      if (manualN === null) setManual(null);
+                      else if (held?.held) setManual(held.priceUsd.toFixed(held.priceUsd >= 1000 ? 0 : 2));
+                    }}
                   />
                   <span className="muted small">
                     {stopPrice ? `${(((stopPrice - p) / p) * 100).toFixed(2)}%` : ""}
@@ -249,7 +258,7 @@ export function Ticket({
                     </button>
                   ) : null}
                 </div>
-                <div className={`small ${stopProblem ? "bad" : "muted"}`}>{stopProblem ?? `Why here: ${stopWhy}`}</div>
+                <div className={`small ${stopNote ? "warn-text" : "muted"}`}>{stopNote ?? `Why here: ${stopWhy}`}</div>
               </>
             ) : null}
             {!autoStop ? <div className="small muted">No stop: only your mandate's daily lock protects this position.</div> : null}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { StopReason, atr15, suggestStop } from "../src/index.ts";
+import { StopReason, atr15, clampStop, suggestStop } from "../src/index.ts";
 
 // 1 min candles: 15 per 15-min bar, each 15-min bar spans exactly `range` dollars around 100.
 function candles(bars: number, range: number, mid = 100) {
@@ -63,5 +63,25 @@ describe("suggested stop", () => {
   test("no history: 1 % from the price", () => {
     const s = suggestStop({ ...base, candles: [], long: true });
     expect(s.priceUsd).toBeCloseTo(99);
+  });
+});
+
+describe("a stop typed or dragged past the limits is held at the limit, never dropped", () => {
+  test("long: below the mandate's limit → at the limit", () => {
+    expect(clampStop(95, { long: true, markUsd: 100, capUsd: 98 })).toEqual({ priceUsd: 98, held: "mandate" });
+  });
+  test("long: at or above the price → just under the price", () => {
+    const s = clampStop(101, { long: true, markUsd: 100, capUsd: 98 });
+    expect(s.held).toBe("price");
+    expect(s.priceUsd).toBeLessThan(100);
+    expect(s.priceUsd).toBeGreaterThan(99.9);
+  });
+  test("short mirrors it", () => {
+    expect(clampStop(110, { long: false, markUsd: 100, capUsd: 102 })).toEqual({ priceUsd: 102, held: "mandate" });
+    expect(clampStop(99, { long: false, markUsd: 100, capUsd: 102 }).held).toBe("price");
+  });
+  test("inside the range: unchanged; no cap: only the price side is bounded", () => {
+    expect(clampStop(99, { long: true, markUsd: 100, capUsd: 98 })).toEqual({ priceUsd: 99, held: null });
+    expect(clampStop(50, { long: true, markUsd: 100, capUsd: null })).toEqual({ priceUsd: 50, held: null });
   });
 });

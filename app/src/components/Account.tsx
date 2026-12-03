@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type Position, StopReason, lockPriceUsd } from "@tilt/client";
+import { type Position, StopReason, clampStop, lockPriceUsd } from "@tilt/client";
 import { lev, price, qty, usd } from "../lib/format.ts";
 import { STOP_REASON_TEXT, type Tilt } from "../useTilt.ts";
 
@@ -122,13 +122,17 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
   const long = p.size > 0;
   const cap = lockPriceUsd(tilt.snap!, p, tilt.now, tilt.cfg!.daySecs);
   const busy = !!tilt.busy;
+  const mark = tilt.priceOf(p.market.symbol) || p.markUsd;
   const n = Number(value);
-  const problem = !editing
-    ? null
-    : !(n > 0)
-      ? "Enter a price"
-      : long ? (n >= p.markUsd ? "A long's stop goes below the price" : cap && n < cap ? `Looser than your mandate (lowest ${price(cap)})` : null)
-        : n <= p.markUsd ? "A short's stop goes above the price" : cap && n > cap ? `Looser than your mandate (highest ${price(cap)})` : null;
+  // Past the limits, the stop is held at the limit (never refused, never removed).
+  const held = n > 0 ? clampStop(n, { long, markUsd: mark, capUsd: cap }) : null;
+  const problem = !editing || held ? null : "Enter a price";
+  const note =
+    held?.held === "mandate"
+      ? `Will be held at your mandate's limit, ${price(held.priceUsd)}`
+      : held?.held === "price"
+        ? `Will be held just ${long ? "below" : "above"} the price, ${price(held.priceUsd)}`
+        : null;
 
   if (editing) {
     return (
@@ -138,8 +142,10 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
           className="small-btn"
           disabled={busy || !!problem}
           onClick={() => {
-            const trailBps = p.stop?.trailBps ? Math.max(10, Math.round((Math.abs(p.markUsd - n) / p.markUsd) * 10_000)) : 0;
-            tilt.actions.setStop(p, { priceUsd: n, trailBps, reason: StopReason.Manual });
+            if (!held) return;
+            const to = held.priceUsd;
+            const trailBps = p.stop?.trailBps ? Math.max(10, Math.round((Math.abs(mark - to) / mark) * 10_000)) : 0;
+            tilt.actions.setStop(p, { priceUsd: to, trailBps, reason: StopReason.Manual });
             setEditing(false);
           }}
         >
@@ -149,6 +155,7 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
           Cancel
         </button>
         {problem ? <div className="stop-problem small">{problem}</div> : null}
+        {note ? <div className="warn-text small">{note}</div> : null}
       </div>
     );
   }
