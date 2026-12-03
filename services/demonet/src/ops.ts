@@ -344,6 +344,7 @@ export class Ops {
     const accounts = (await this.chain.rpc
       .getProgramAccounts(TILT_PROGRAM_ID, {
         encoding: "base64",
+        commitment: "confirmed",
         filters: [
           { dataSize: BigInt(STOPS_ACCOUNT_LEN) },
           { memcmp: { offset: 0n, bytes: Buffer.from(STOPS_DISCRIMINATOR).toString("base64") as never, encoding: "base64" } },
