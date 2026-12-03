@@ -5,8 +5,12 @@ import { describe, expect, test } from "vitest";
 import {
   type PhoenixEnv,
   StopReason,
+  crankOrderIx,
   crankStopIx,
+  decodeOrders,
   decodeStops,
+  ordersAddress,
+  setOrderIx,
   explainFailure,
   parseTiltEvents,
   setStopIx,
@@ -53,7 +57,18 @@ describe("stops contract (Rust ↔ TS)", () => {
   test("set_stop and crank_stop are byte-identical", async () => {
     const t = await tiltAccounts(owner, phxMint);
     const e = contract.stopsAccount.decoded.entry;
-    expectSame("set_stop", setStopIx(ownerSigner, t, env, market, { triggerTicks: BigInt(e.triggerTicks), trailBps: e.trailBps, reason: StopReason.Volatility }));
+    expectSame(
+      "set_stop",
+      setStopIx(ownerSigner, t, env, market, {
+        triggerTicks: BigInt(e.triggerTicks),
+        trailBps: e.trailBps,
+        reason: StopReason.Volatility,
+        tpTicks: BigInt(e.tpTicks),
+        tpBps: e.tpBps,
+        activateTicks: BigInt(e.activateTicks),
+        breakevenTicks: BigInt(e.breakevenTicks),
+      }),
+    );
     expectSame("crank_stop", crankStopIx(cranker, t, env, market));
   });
 
@@ -62,7 +77,18 @@ describe("stops contract (Rust ↔ TS)", () => {
     const e = contract.stopsAccount.decoded.entry;
     expect(s.bump).toBe(contract.stopsAccount.decoded.bump);
     expect(s.entries).toEqual([
-      { assetId: e.assetId, long: e.long === 1, triggerTicks: BigInt(e.triggerTicks), trailBps: e.trailBps, peakTicks: BigInt(e.peakTicks), reason: e.reason },
+      {
+        assetId: e.assetId,
+        long: e.long === 1,
+        triggerTicks: BigInt(e.triggerTicks),
+        trailBps: e.trailBps,
+        peakTicks: BigInt(e.peakTicks),
+        reason: e.reason,
+        tpTicks: BigInt(e.tpTicks),
+        tpBps: e.tpBps,
+        activateTicks: BigInt(e.activateTicks),
+        breakevenTicks: BigInt(e.breakevenTicks),
+      },
     ]);
   });
 
@@ -74,5 +100,65 @@ describe("stops contract (Rust ↔ TS)", () => {
     expect(parseTiltEvents([contract.logs.stopCrank])[0].fields.event).toBe("kept");
     expect(explainFailure(["Program log: TILT|v1|REFUSED|code=6010|asset_id=2|trigger=1|cap=2"]).title).toMatch(/looser than your mandate/i);
     expect(explainFailure(["Program log: TILT|v1|REFUSED|code=6009|asset_id=2|trigger=1"]).title).toMatch(/wrong side/i);
+    expect(explainFailure(["Program log: TILT|v1|REFUSED|code=6014|asset_id=2|tp=1"]).title).toMatch(/take-profit/i);
+  });
+});
+
+describe("limit orders contract (Rust ↔ TS)", () => {
+  const btc = fixture.markets.find((m: { symbol: string }) => m.symbol === "BTC");
+  const btcMarket = { orderbook: address(btc.orderbook), spline: address(btc.spline) };
+
+  test("orders PDA", async () => {
+    expect(await ordersAddress(owner)).toBe(contract.derived.orders);
+    expect((await tiltAccounts(owner, phxMint)).orders).toBe(contract.derived.orders);
+  });
+
+  test("set_order and crank_order are byte-identical", async () => {
+    const t = await tiltAccounts(owner, phxMint);
+    const o = contract.ordersAccount.decoded.entry;
+    expectSame(
+      "set_order",
+      setOrderIx(ownerSigner, t, btcMarket, {
+        bid: o.bid === 1,
+        lots: BigInt(o.lots),
+        limitTicks: BigInt(o.limitTicks),
+        stopTicks: BigInt(o.stopTicks),
+        trailBps: o.trailBps,
+        tpTicks: BigInt(o.tpTicks),
+        tpBps: o.tpBps,
+        trailAfterR: o.trailAfterR === 1,
+        reason: o.reason,
+      }),
+    );
+    expectSame("crank_order", crankOrderIx(cranker, t, env, btcMarket, 0));
+  });
+
+  test("orders account decodes (active entries, with their slot)", () => {
+    const book = decodeOrders(Buffer.from(contract.ordersAccount.dataBase64, "base64"));
+    const o = contract.ordersAccount.decoded.entry;
+    expect(book.bump).toBe(contract.ordersAccount.decoded.bump);
+    expect(book.entries).toEqual([
+      {
+        index: 0,
+        assetId: o.assetId,
+        bid: o.bid === 1,
+        lots: BigInt(o.lots),
+        limitTicks: BigInt(o.limitTicks),
+        stopTicks: BigInt(o.stopTicks),
+        trailBps: o.trailBps,
+        tpTicks: BigInt(o.tpTicks),
+        tpBps: o.tpBps,
+        trailAfterR: o.trailAfterR === 1,
+        reason: o.reason,
+        createdAt: o.createdAt,
+      },
+    ]);
+  });
+
+  test("order logs parse", () => {
+    const placed = parseTiltEvents([contract.logs.orderPlaced])[0];
+    expect(placed.kind).toBe("ORDER");
+    expect(placed.fields.event).toBe("placed");
+    expect(parseTiltEvents([contract.logs.orderCrank])[0].fields.event).toBe("waiting");
   });
 });

@@ -55,12 +55,42 @@ pub struct SetStopArgs {
     pub trail_bps: u16,
     /// Why this level (see `stops::reason`), for display only.
     pub reason: u8,
+    /// Take-profit price (0 = none) and the share of the position it closes (bps).
+    pub tp_ticks: u64,
+    pub tp_bps: u16,
+    /// Trailing starts once the price reaches `activate_ticks` (0 = from the start); the
+    /// stop then moves to `breakeven_ticks` (0 = no move).
+    pub activate_ticks: u64,
+    pub breakeven_ticks: u64,
     pub global_trader_index_count: u8,
     pub active_trader_buffer_count: u8,
 }
 
 #[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
 pub struct CrankStopArgs {
+    pub global_trader_index_count: u8,
+    pub active_trader_buffer_count: u8,
+}
+
+#[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
+pub struct SetOrderArgs {
+    /// 1 = cancel the order at `index`; 0 = place a new one in a free slot.
+    pub cancel: u8,
+    pub index: u8,
+    pub bid: u8,
+    pub lots: u64,
+    pub limit_ticks: u64,
+    pub stop_ticks: u64,
+    pub trail_bps: u16,
+    pub tp_ticks: u64,
+    pub tp_bps: u16,
+    pub trail_after_r: u8,
+    pub reason: u8,
+}
+
+#[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
+pub struct CrankOrderArgs {
+    pub index: u8,
     pub global_trader_index_count: u8,
     pub active_trader_buffer_count: u8,
 }
@@ -74,4 +104,6 @@ pub mod tags {
     pub const UPDATE_LIMITS: &str = "global:update_limits";
     pub const SET_STOP: &str = "global:set_stop";
     pub const CRANK_STOP: &str = "global:crank_stop";
+    pub const SET_ORDER: &str = "global:set_order";
+    pub const CRANK_ORDER: &str = "global:crank_order";
 }

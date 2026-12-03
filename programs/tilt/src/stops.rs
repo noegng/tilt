@@ -15,7 +15,7 @@ use crate::state::{MAX_MARKETS, Mandate};
 pub const STOPS_SEED: &[u8] = b"stops";
 /// sha256("account:Stops")[..8]
 pub const STOPS_DISCRIMINATOR: [u8; 8] = [201, 14, 164, 92, 90, 29, 211, 76];
-pub const STOPS_VERSION: u8 = 1;
+pub const STOPS_VERSION: u8 = 2;
 /// A trailing distance above 50 % is a typo, not a strategy.
 pub const MAX_TRAIL_BPS: u16 = 5_000;
 
@@ -39,6 +39,13 @@ pub struct StopEntry {
     /// Best price seen since the stop was placed (highest for a long, lowest for a short).
     pub peak_ticks: u64,
     pub reason: u8,
+    /// Take-profit price (0 = none): reaching it closes `tp_bps` of the position, once.
+    pub tp_ticks: u64,
+    pub tp_bps: u16,
+    /// Trailing waits until the price reaches this level (0 = trails from the start); then
+    /// the stop jumps to `breakeven_ticks` (if tighter) and trails from there.
+    pub activate_ticks: u64,
+    pub breakeven_ticks: u64,
 }
 
 #[derive(BorshSerialize, BorshDeserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,9 +58,9 @@ pub struct Stops {
 }
 
 impl Stops {
-    /// 8 + 1 + 1 + 32 + 4 × 25
-    pub const SERIALIZED_LEN: usize = 142;
-    pub const ACCOUNT_LEN: usize = 192;
+    /// 8 + 1 + 1 + 32 + 4 × 51
+    pub const SERIALIZED_LEN: usize = 246;
+    pub const ACCOUNT_LEN: usize = 256;
 
     pub fn decode(data: &[u8]) -> Option<Self> {
         let mut slice = data;
@@ -137,12 +144,60 @@ pub fn validate(long: bool, trigger: u64, mark: u64, cap: Option<u64>, trail_bps
     Ok(())
 }
 
+/// The take-profit and the trailing activation the owner attaches to a stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extras {
+    pub tp_ticks: u64,
+    pub tp_bps: u16,
+    pub activate_ticks: u64,
+    pub breakeven_ticks: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtrasRefusal {
+    /// A long's take-profit must be above the price, a short's below.
+    TakeProfitWrongSide,
+    Invalid,
+}
+
+/// Take-profit on the winning side, a share between 1 bp and 100 %; trailing activation
+/// beyond the price with a breakeven level between the stop and the activation price.
+pub fn validate_extras(long: bool, mark: u64, trigger: u64, trail_bps: u16, x: &Extras) -> Result<(), ExtrasRefusal> {
+    if x.tp_ticks != 0 {
+        if (long && x.tp_ticks <= mark) || (!long && x.tp_ticks >= mark) {
+            return Err(ExtrasRefusal::TakeProfitWrongSide);
+        }
+        if x.tp_bps == 0 || x.tp_bps > 10_000 {
+            return Err(ExtrasRefusal::Invalid);
+        }
+    } else if x.tp_bps != 0 {
+        return Err(ExtrasRefusal::Invalid);
+    }
+    if x.activate_ticks != 0 {
+        let beyond = if long { x.activate_ticks > mark } else { x.activate_ticks < mark };
+        let be_ok = x.breakeven_ticks == 0
+            || if long {
+                x.breakeven_ticks > trigger && x.breakeven_ticks < x.activate_ticks
+            } else {
+                x.breakeven_ticks < trigger && x.breakeven_ticks > x.activate_ticks
+            };
+        if trail_bps == 0 || !beyond || !be_ok {
+            return Err(ExtrasRefusal::Invalid);
+        }
+    } else if x.breakeven_ticks != 0 {
+        return Err(ExtrasRefusal::Invalid);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Crank {
     /// The position is gone or flipped: the stop is cleared.
     Cleared,
     /// Price at or through the stop: close the position (reduce-only).
     Hit { trigger_ticks: u64 },
+    /// Price at or through the take-profit: close `close_bps` of the position, once.
+    TakeProfit { tp_ticks: u64, close_bps: u16 },
     /// Nothing to execute; `moved` if a trailing stop came closer.
     Kept { trigger_ticks: u64, moved: bool },
 }
@@ -155,7 +210,18 @@ pub fn crank(e: &mut StopEntry, base_lots: i64, mark: u64) -> Crank {
         return Crank::Cleared;
     }
     let before = e.trigger_ticks;
-    if e.trail_bps > 0 {
+    if e.trail_bps > 0 && e.activate_ticks != 0 {
+        let reached = if long { mark >= e.activate_ticks } else { mark <= e.activate_ticks };
+        if reached {
+            e.activate_ticks = 0;
+            e.peak_ticks = mark;
+            if e.breakeven_ticks != 0 {
+                e.trigger_ticks =
+                    if long { e.trigger_ticks.max(e.breakeven_ticks) } else { e.trigger_ticks.min(e.breakeven_ticks) };
+            }
+        }
+    }
+    if e.trail_bps > 0 && e.activate_ticks == 0 {
         let t = e.trail_bps as u128;
         if long {
             e.peak_ticks = e.peak_ticks.max(mark);
@@ -169,6 +235,12 @@ pub fn crank(e: &mut StopEntry, base_lots: i64, mark: u64) -> Crank {
     }
     if (long && mark <= e.trigger_ticks) || (!long && mark >= e.trigger_ticks) {
         return Crank::Hit { trigger_ticks: e.trigger_ticks };
+    }
+    if e.tp_ticks != 0 && ((long && mark >= e.tp_ticks) || (!long && mark <= e.tp_ticks)) {
+        let hit = Crank::TakeProfit { tp_ticks: e.tp_ticks, close_bps: e.tp_bps };
+        e.tp_ticks = 0;
+        e.tp_bps = 0;
+        return hit;
     }
     Crank::Kept { trigger_ticks: e.trigger_ticks, moved: e.trigger_ticks != before }
 }
@@ -230,7 +302,7 @@ mod tests {
     }
 
     fn entry(long: bool, trigger: u64, trail: u16, peak: u64) -> StopEntry {
-        StopEntry { asset_id: 1, active: 1, long: long as u8, trigger_ticks: trigger, trail_bps: trail, peak_ticks: peak, reason: 0 }
+        StopEntry { asset_id: 1, active: 1, long: long as u8, trigger_ticks: trigger, trail_bps: trail, peak_ticks: peak, ..Default::default() }
     }
 
     #[test]
@@ -287,5 +359,52 @@ mod tests {
             e.asset_id = 100 + i as u32;
         }
         assert!(s.slot(999).is_none(), "all slots used");
+    }
+
+    #[test]
+    fn take_profit_fires_once_then_the_stop_keeps_protecting_the_rest() {
+        let mut e = StopEntry { tp_ticks: 104_000, tp_bps: 5_000, ..entry(true, 98_000, 0, 100_000) };
+        assert_eq!(crank(&mut e, 10, 103_000), Crank::Kept { trigger_ticks: 98_000, moved: false });
+        assert_eq!(crank(&mut e, 10, 104_500), Crank::TakeProfit { tp_ticks: 104_000, close_bps: 5_000 });
+        assert_eq!(e.tp_ticks, 0);
+        assert_eq!(crank(&mut e, 5, 104_500), Crank::Kept { trigger_ticks: 98_000, moved: false });
+        let mut s = StopEntry { tp_ticks: 96_000, tp_bps: 10_000, ..entry(false, 102_000, 0, 100_000) };
+        assert_eq!(crank(&mut s, -10, 95_000), Crank::TakeProfit { tp_ticks: 96_000, close_bps: 10_000 });
+    }
+
+    #[test]
+    fn the_stop_wins_over_the_take_profit_in_the_same_crank() {
+        // Impossible prices for both at once, but the order of checks is explicit: risk first.
+        let mut e = StopEntry { tp_ticks: 90_000, tp_bps: 5_000, ..entry(true, 98_000, 0, 100_000) };
+        assert_eq!(crank(&mut e, 10, 97_000), Crank::Hit { trigger_ticks: 98_000 });
+    }
+
+    #[test]
+    fn trailing_waits_for_one_r_then_moves_to_breakeven_and_trails() {
+        // Entry 100_000, stop 98_000 (1R = 2_000): fixed until 102_000, then breakeven, then 1 % trail.
+        let mut e = StopEntry { activate_ticks: 102_000, breakeven_ticks: 100_000, ..entry(true, 98_000, 100, 100_000) };
+        assert_eq!(crank(&mut e, 10, 101_500), Crank::Kept { trigger_ticks: 98_000, moved: false }, "no trailing before 1R");
+        assert_eq!(crank(&mut e, 10, 102_000), Crank::Kept { trigger_ticks: 100_980, moved: true });
+        assert_eq!(e.activate_ticks, 0);
+        assert_eq!(crank(&mut e, 10, 105_000), Crank::Kept { trigger_ticks: 103_950, moved: true });
+        // Short mirrors it.
+        let mut s = StopEntry { activate_ticks: 98_000, breakeven_ticks: 100_000, ..entry(false, 102_000, 100, 100_000) };
+        assert_eq!(crank(&mut s, -10, 98_500), Crank::Kept { trigger_ticks: 102_000, moved: false });
+        assert_eq!(crank(&mut s, -10, 98_000), Crank::Kept { trigger_ticks: 98_980, moved: true });
+    }
+
+    #[test]
+    fn extras_are_on_the_right_side() {
+        let x = |tp: u64, tp_bps: u16, act: u64, be: u64| Extras { tp_ticks: tp, tp_bps, activate_ticks: act, breakeven_ticks: be };
+        assert_eq!(validate_extras(true, 100_000, 98_000, 100, &x(104_000, 5_000, 102_000, 100_000)), Ok(()));
+        assert_eq!(validate_extras(true, 100_000, 98_000, 0, &x(99_000, 5_000, 0, 0)), Err(ExtrasRefusal::TakeProfitWrongSide));
+        assert_eq!(validate_extras(false, 100_000, 102_000, 0, &x(101_000, 5_000, 0, 0)), Err(ExtrasRefusal::TakeProfitWrongSide));
+        assert_eq!(validate_extras(true, 100_000, 98_000, 0, &x(104_000, 0, 0, 0)), Err(ExtrasRefusal::Invalid));
+        assert_eq!(validate_extras(true, 100_000, 98_000, 0, &x(104_000, 10_001, 0, 0)), Err(ExtrasRefusal::Invalid));
+        assert_eq!(validate_extras(true, 100_000, 98_000, 0, &x(0, 0, 102_000, 100_000)), Err(ExtrasRefusal::Invalid), "activation needs a trail");
+        assert_eq!(validate_extras(true, 100_000, 98_000, 100, &x(0, 0, 99_000, 0)), Err(ExtrasRefusal::Invalid), "activation beyond the price");
+        assert_eq!(validate_extras(true, 100_000, 98_000, 100, &x(0, 0, 102_000, 103_000)), Err(ExtrasRefusal::Invalid), "breakeven before activation");
+        assert_eq!(validate_extras(true, 100_000, 98_000, 100, &x(0, 0, 102_000, 97_000)), Err(ExtrasRefusal::Invalid), "breakeven tighter than the stop");
+        assert_eq!(validate_extras(false, 100_000, 102_000, 100, &x(96_000, 10_000, 98_000, 100_000)), Ok(()));
     }
 }

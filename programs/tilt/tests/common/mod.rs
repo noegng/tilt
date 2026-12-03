@@ -108,6 +108,7 @@ pub fn limits(lev_x100: u16, loss_bps: u16, delay: u32, markets: &[u32]) -> Limi
         loosen_delay_secs: delay,
         market_count: markets.len() as u8,
         markets: m,
+        ..Default::default()
     }
 }
 
@@ -453,6 +454,19 @@ pub fn price_ticks(c: &SdkLocalnetContext, symbol: &str, usd: f64) -> u64 {
 }
 
 pub fn set_stop_ix(c: &SdkLocalnetContext, t: &Trader, signer: Pubkey, symbol: &str, trigger_ticks: u64, trail_bps: u16) -> Instruction {
+    set_stop_full_ix(c, t, signer, symbol, trigger_ticks, trail_bps, tilt::stops::Extras::default())
+}
+
+/// A stop with a take-profit and/or a trailing activation.
+pub fn set_stop_full_ix(
+    c: &SdkLocalnetContext,
+    t: &Trader,
+    signer: Pubkey,
+    symbol: &str,
+    trigger_ticks: u64,
+    trail_bps: u16,
+    x: tilt::stops::Extras,
+) -> Instruction {
     let market = c.market(symbol);
     let (g, a) = counts(c);
     let mut accs = vec![
@@ -473,6 +487,10 @@ pub fn set_stop_ix(c: &SdkLocalnetContext, t: &Trader, signer: Pubkey, symbol: &
         trigger_ticks,
         trail_bps,
         reason: tilt::stops::reason::VOLATILITY,
+        tp_ticks: x.tp_ticks,
+        tp_bps: x.tp_bps,
+        activate_ticks: x.activate_ticks,
+        breakeven_ticks: x.breakeven_ticks,
         global_trader_index_count: g,
         active_trader_buffer_count: a,
     };
@@ -508,3 +526,72 @@ pub fn stops(c: &SdkLocalnetContext, t: &Trader) -> tilt::stops::Stops {
     tilt::stops::Stops::decode(&c.account_data(&stops_of(&t.owner))).expect("stops account")
 }
 
+
+// ---------- limit orders ----------
+pub fn orders_of(owner: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[tilt::orders::ORDERS_SEED, owner.as_ref()], &program_id()).0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn set_order_ix(c: &SdkLocalnetContext, t: &Trader, signer: Pubkey, symbol: &str, args: tilt::SetOrderArgs) -> Instruction {
+    let market = c.market(symbol);
+    let accs = vec![
+        AccountMeta::new(signer, true),
+        AccountMeta::new(t.mandate, false),
+        AccountMeta::new_readonly(parse_pubkey(&market.orderbook).unwrap(), false),
+        AccountMeta::new(orders_of(&t.owner), false),
+        AccountMeta::new(stops_of(&t.owner), false),
+        AccountMeta::new_readonly(SYSTEM_PROGRAM, false),
+    ];
+    tilt_ix(tags::SET_ORDER, &args, accs)
+}
+
+pub fn limit_order(bid: bool, lots: u64, limit_ticks: u64, stop_ticks: u64) -> tilt::SetOrderArgs {
+    tilt::SetOrderArgs {
+        cancel: 0,
+        index: 0,
+        bid: bid as u8,
+        lots,
+        limit_ticks,
+        stop_ticks,
+        trail_bps: 0,
+        tp_ticks: 0,
+        tp_bps: 0,
+        trail_after_r: 0,
+        reason: tilt::stops::reason::MANUAL,
+    }
+}
+
+pub fn crank_order_ix(c: &SdkLocalnetContext, t: &Trader, cranker: Pubkey, symbol: &str, index: u8) -> Vec<Instruction> {
+    let market = c.market(symbol);
+    let (g, a) = counts(c);
+    let mut accs = vec![
+        AccountMeta::new_readonly(*PHOENIX_PROGRAM_ID, false),
+        AccountMeta::new_readonly(HAWKEYE_PROGRAM_ID, false),
+        AccountMeta::new_readonly(*PHOENIX_LOG_AUTHORITY, false),
+        AccountMeta::new(*PHOENIX_GLOBAL_CONFIGURATION, false),
+        AccountMeta::new_readonly(cranker, true),
+        AccountMeta::new_readonly(t.owner, false),
+        AccountMeta::new(t.mandate, false),
+        AccountMeta::new_readonly(t.guard, false),
+        AccountMeta::new(t.trader_account, false),
+        AccountMeta::new(parse_pubkey(&c.fixture.addresses.perp_asset_map).unwrap(), false),
+        AccountMeta::new(parse_pubkey(&market.orderbook).unwrap(), false),
+        AccountMeta::new(parse_pubkey(&market.spline).unwrap(), false),
+        AccountMeta::new(orders_of(&t.owner), false),
+        AccountMeta::new(stops_of(&t.owner), false),
+    ];
+    accs.extend(dyn_metas(c));
+    vec![
+        ComputeBudgetInstruction::set_compute_unit_limit(1_400_000),
+        tilt_ix(
+            tags::CRANK_ORDER,
+            &tilt::CrankOrderArgs { index, global_trader_index_count: g, active_trader_buffer_count: a },
+            accs,
+        ),
+    ]
+}
+
+pub fn orders(c: &SdkLocalnetContext, t: &Trader) -> tilt::orders::Orders {
+    tilt::orders::Orders::decode(&c.account_data(&orders_of(&t.owner))).expect("orders account")
+}

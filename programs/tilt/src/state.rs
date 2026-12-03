@@ -11,7 +11,9 @@ pub const MAX_MARKETS: usize = 4;
 /// First 8 bytes of every mandate account: sha256("account:Mandate")[..8].
 pub const MANDATE_DISCRIMINATOR: [u8; 8] = [113, 216, 98, 159, 185, 63, 55, 18];
 
-pub const MANDATE_VERSION: u8 = 1;
+pub const MANDATE_VERSION: u8 = 2;
+/// Losing closes remembered for the cooling-off rule.
+pub const MAX_COOLDOWN_LOSSES: usize = 3;
 
 /// Risk limits. Markets are Phoenix asset ids (read from the orderbook header
 /// on-chain, never trusted from the caller).
@@ -25,6 +27,11 @@ pub struct Limits {
     pub loosen_delay_secs: u32,
     pub market_count: u8,
     pub markets: [u32; MAX_MARKETS],
+    /// Cooling-off: after this many losing closes (0 = off) within `cooldown_window_secs`,
+    /// new risk is refused for `cooldown_secs`. Closing is always allowed.
+    pub cooldown_losses: u8,
+    pub cooldown_window_secs: u32,
+    pub cooldown_secs: u32,
 }
 
 impl Limits {
@@ -59,11 +66,15 @@ pub struct Mandate {
     /// Deposits minus withdrawals since the first order of the day.
     pub day_net_flows: i64,
     pub created_at: i64,
+    /// Times of the latest losing closes (0 = empty), newest first.
+    pub loss_times: [i64; MAX_COOLDOWN_LOSSES],
+    /// New risk refused until then (0 = no cooling-off).
+    pub cooldown_until: i64,
 }
 
 impl Mandate {
-    /// 8 + 3 + 32 + 25 + 25 + 8 + 1 + 16 + 8 + 8 + 8 + 8
-    pub const SERIALIZED_LEN: usize = 150;
+    /// 8 + 3 + 32 + 34 + 34 + 8 + 1 + 16 + 8 + 8 + 8 + 8 + 24 + 8
+    pub const SERIALIZED_LEN: usize = 200;
     pub const ACCOUNT_LEN: usize = 256;
 
     pub fn tracked_ids(&self) -> &[u32] {

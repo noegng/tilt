@@ -14,7 +14,7 @@ import {
   encodeHawkeyeSimulationTransaction,
 } from "@ellipsis-labs/rise";
 import type { Address, Instruction, Rpc, SolanaRpcApi } from "@solana/kit";
-import { type Mandate, type StopEntry, decodeMandate, decodeStops } from "./codec.ts";
+import { type Mandate, type OrderEntry, type StopEntry, decodeMandate, decodeOrders, decodeStops } from "./codec.ts";
 import { PHOENIX_PROGRAM_ID, type PhoenixEnv, type TiltAccounts } from "./ixs.ts";
 import type { DemoConfig, DemoMarket } from "./market.ts";
 
@@ -87,7 +87,68 @@ export type Position = {
   stop: PositionStop | null;
 };
 
-export type PositionStop = { triggerUsd: number; trailBps: number; reason: number; peakUsd: number };
+export type PositionStop = {
+  triggerUsd: number;
+  trailBps: number;
+  reason: number;
+  peakUsd: number;
+  /** take-profit (null = none) and the share of the position it closes, in bps */
+  tpUsd: number | null;
+  tpBps: number;
+  /** trailing starts at this price (null = already trailing or fixed), from breakeven */
+  activateUsd: number | null;
+  breakevenUsd: number | null;
+};
+
+/** A limit order kept by Tilt, in dollars. */
+export type OpenOrder = {
+  index: number;
+  market: DemoMarket;
+  long: boolean;
+  size: number;
+  limitUsd: number;
+  stopUsd: number | null;
+  trailBps: number;
+  tpUsd: number | null;
+  tpBps: number;
+  trailAfterR: boolean;
+  createdAt: number;
+};
+
+export async function readOrders(rpc: TiltRpc, orders: Address): Promise<OrderEntry[]> {
+  const { value } = await rpc.getAccountInfo(orders, { encoding: "base64", commitment: "confirmed" }).send();
+  if (!value) return [];
+  try {
+    return decodeOrders(base64ToBytes(value.data[0])).entries;
+  } catch {
+    return [];
+  }
+}
+
+const tickUsdOf = (m: DemoMarket) => m.tickSize / 10 ** (6 - m.baseLotDecimals);
+const ticksUsd = (m: DemoMarket, t: bigint) => (t === 0n ? null : Number(t) * tickUsdOf(m));
+
+export function openOrders(entries: OrderEntry[], markets: DemoMarket[]): OpenOrder[] {
+  const out: OpenOrder[] = [];
+  for (const e of entries) {
+    const market = markets.find((m) => m.assetId === e.assetId);
+    if (!market) continue;
+    out.push({
+      index: e.index,
+      market,
+      long: e.bid,
+      size: Number(e.lots) / 10 ** market.baseLotDecimals,
+      limitUsd: Number(e.limitTicks) * tickUsdOf(market),
+      stopUsd: ticksUsd(market, e.stopTicks),
+      trailBps: e.trailBps,
+      tpUsd: ticksUsd(market, e.tpTicks),
+      tpBps: e.tpBps,
+      trailAfterR: e.trailAfterR,
+      createdAt: e.createdAt,
+    });
+  }
+  return out;
+}
 
 export async function readStops(rpc: TiltRpc, stops: Address): Promise<StopEntry[]> {
   const { value } = await rpc.getAccountInfo(stops, { encoding: "base64", commitment: "confirmed" }).send();
@@ -112,6 +173,8 @@ export type AccountSnapshot = {
   /** today's loss in bps of (equity at the day's first order + net flows); 0 on a new day */
   dayLossBps: number;
   positions: Position[];
+  /** limit orders waiting in Tilt */
+  orders: OpenOrder[];
   walletUsdc: number;
   walletPhoenix: number;
 };
@@ -148,11 +211,12 @@ export async function readAccount(
   ownerUsdc: Address,
   nowUnix = Date.now() / 1000,
 ): Promise<AccountSnapshot> {
-  const [mandate, walletUsdc, walletPhoenix, stopEntries] = await Promise.all([
+  const [mandate, walletUsdc, walletPhoenix, stopEntries, orderEntries] = await Promise.all([
     readMandate(rpc, t.mandate),
     tokenBalance(rpc, ownerUsdc),
     tokenBalance(rpc, t.ownerToken),
     t.stops ? readStops(rpc, t.stops) : Promise.resolve([] as StopEntry[]),
+    t.orders ? readOrders(rpc, t.orders) : Promise.resolve([] as OrderEntry[]),
   ]);
   const empty: AccountSnapshot = {
     mandate,
@@ -164,6 +228,7 @@ export async function readAccount(
     leverageX100: 0,
     dayLossBps: 0,
     positions: [],
+    orders: openOrders(orderEntries, cfg.markets),
     walletUsdc,
     walletPhoenix,
   };
@@ -200,7 +265,16 @@ export async function readAccount(
       stop: (() => {
         const e = stopEntries.find((s) => s.assetId === id && s.long === a.baseLots > 0n);
         return e
-          ? { triggerUsd: Number(e.triggerTicks) * tickUsd, trailBps: e.trailBps, reason: e.reason, peakUsd: Number(e.peakTicks) * tickUsd }
+          ? {
+              triggerUsd: Number(e.triggerTicks) * tickUsd,
+              trailBps: e.trailBps,
+              reason: e.reason,
+              peakUsd: Number(e.peakTicks) * tickUsd,
+              tpUsd: ticksUsd(market, e.tpTicks),
+              tpBps: e.tpBps,
+              activateUsd: ticksUsd(market, e.activateTicks),
+              breakevenUsd: ticksUsd(market, e.breakevenTicks),
+            }
           : null;
       })(),
     });

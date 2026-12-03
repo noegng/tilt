@@ -39,7 +39,8 @@ fn write_contract_fixtures() {
     let mut c = context();
     set_time(&mut c, 1_800_000_000);
     let (btc, sol) = (asset_id(&c, "BTC"), asset_id(&c, "SOL"));
-    let l = limits(500, 300, DAY, &[sol, btc]);
+    let mut l = limits(500, 300, DAY, &[sol, btc]);
+    (l.cooldown_losses, l.cooldown_window_secs, l.cooldown_secs) = (2, 1_800, 900);
     let t = onboard(&mut c, "taker1", l, 100);
     let ixs = order_ix(&c, &t, t.owner, "SOL", Side::Bid, 20, 160.0, OrderFlags::None);
     let ok = send(&mut c, ixs)
@@ -49,7 +50,13 @@ fn write_contract_fixtures() {
     let (_, refused_logs) = send(&mut c, ixs).expect_err("refused");
     let refused_line = tilt_line(&refused_logs, "REFUSED").to_string();
     // A trailing stop on the SOL long, then a crank above it.
-    let stop_ix = set_stop_ix(&c, &t, t.owner, "SOL", price_ticks(&c, "SOL", 149.5), 150);
+    let extras = tilt::stops::Extras {
+        tp_ticks: price_ticks(&c, "SOL", 170.0),
+        tp_bps: 5_000,
+        activate_ticks: price_ticks(&c, "SOL", 160.5),
+        breakeven_ticks: price_ticks(&c, "SOL", 155.0),
+    };
+    let stop_ix = set_stop_full_ix(&c, &t, t.owner, "SOL", price_ticks(&c, "SOL", 149.5), 150, extras);
     let stop_ok = send(&mut c, vec![stop_ix.clone()]).unwrap_or_else(|(e, l)| panic!("{e}\n{}", l.join("\n")));
     let stop_line = tilt_line(&stop_ok.logs, "STOP|event=set").to_string();
     let crank_ixs = crank_stop_ix(&c, &t, c.actor_pubkey("taker0"), "SOL");
@@ -58,6 +65,24 @@ fn write_contract_fixtures() {
     let stops_data = c.account_data(&stops_of(&t.owner));
     let st = stops(&c, &t);
     let e0 = st.entries.iter().find(|e| e.active == 1).copied().expect("active stop");
+    // A limit buy on BTC with its stop, take-profit and trailing from 1R.
+    let order_args = tilt::SetOrderArgs {
+        trail_bps: 100,
+        tp_ticks: price_ticks(&c, "BTC", 104_000.0),
+        tp_bps: 5_000,
+        trail_after_r: 1,
+        reason: tilt::stops::reason::VOLATILITY,
+        ..limit_order(true, 3, price_ticks(&c, "BTC", 95_000.0), price_ticks(&c, "BTC", 93_000.0))
+    };
+    let set_order = set_order_ix(&c, &t, t.owner, "BTC", order_args);
+    let placed = send(&mut c, vec![set_order.clone()]).unwrap_or_else(|(e, l)| panic!("{e}\n{}", l.join("\n")));
+    let placed_line = tilt_line(&placed.logs, "ORDER|event=placed").to_string();
+    let crank_order = crank_order_ix(&c, &t, c.actor_pubkey("taker0"), "BTC", 0);
+    let waiting = send(&mut c, crank_order.clone()).unwrap_or_else(|(e, l)| panic!("{e}\n{}", l.join("\n")));
+    let waiting_line = tilt_line(&waiting.logs, "ORDER|event=").to_string();
+    let orders_data = c.account_data(&orders_of(&t.owner));
+    let ob = orders(&c, &t);
+    let o0 = ob.entries[0];
 
     let examples = [
         ix_json("init_mandate", &init_mandate_ix(&t, t.owner, l)),
@@ -87,6 +112,8 @@ fn write_contract_fixtures() {
         }),
         ix_json("set_stop", &stop_ix),
         ix_json("crank_stop", &crank_ixs[1]),
+        ix_json("set_order", &set_order),
+        ix_json("crank_order", &crank_order[1]),
     ]
     .join(",\n    ");
     let builder = c.actor("splineTrader");
@@ -97,35 +124,43 @@ fn write_contract_fixtures() {
     let json = format!(
         r#"{{
   "programId": "{program}",
-  "seeds": {{ "guard": "tilt", "mandate": "mandate", "stops": "stops", "phoenixTrader": "trader", "traderSchema": [0, 0] }},
+  "seeds": {{ "guard": "tilt", "mandate": "mandate", "stops": "stops", "orders": "orders", "phoenixTrader": "trader", "traderSchema": [0, 0] }},
   "daySecs": {day},
   "discriminantsBase64": {{
     "init_mandate": "{t1}", "deposit": "{t2}", "place_market_order": "{t3}",
-    "withdraw": "{t4}", "update_limits": "{t5}", "set_stop": "{t6}", "crank_stop": "{t7}"
+    "withdraw": "{t4}", "update_limits": "{t5}", "set_stop": "{t6}", "crank_stop": "{t7}",
+    "set_order": "{t8}", "crank_order": "{t9}"
   }},
   "errors": {{
     "6001": "LeverageAboveMandate", "6002": "DailyLossLocked", "6003": "MarketNotAllowed",
     "6004": "InvalidLimits", "6005": "HawkeyeDecode", "6006": "WrongWithdrawDestination",
     "6007": "InvalidMandate", "6008": "InvalidOrderbook", "6009": "StopWrongSide",
-    "6010": "StopBeyondMandate", "6011": "NoPosition", "6012": "InvalidStops"
+    "6010": "StopBeyondMandate", "6011": "NoPosition", "6012": "InvalidStops",
+    "6013": "CoolingOff", "6014": "TakeProfitWrongSide", "6015": "InvalidOrders"
   }},
   "assetIds": {{ "BTC": {btc}, "ETH": {eth}, "SOL": {sol} }},
   "owner": "{owner}",
-  "derived": {{ "guard": "{guard}", "mandate": "{mandate}", "stops": "{stopsk}", "traderAccount": "{trader}", "guardToken": "{gtok}" }},
+  "derived": {{ "guard": "{guard}", "mandate": "{mandate}", "stops": "{stopsk}", "orders": "{ordersk}", "traderAccount": "{trader}", "guardToken": "{gtok}" }},
   "stopsAccount": {{
     "serializedLen": {sslen}, "accountLen": {salen}, "dataBase64": "{sdata}",
-    "decoded": {{ "bump": {sbump}, "entry": {{ "assetId": {ea}, "active": {eact}, "long": {elong}, "triggerTicks": {etrig}, "trailBps": {etrail}, "peakTicks": {epeak}, "reason": {ereason} }} }}
+    "decoded": {{ "bump": {sbump}, "entry": {{ "assetId": {ea}, "active": {eact}, "long": {elong}, "triggerTicks": {etrig}, "trailBps": {etrail}, "peakTicks": {epeak}, "reason": {ereason}, "tpTicks": {etp}, "tpBps": {etpb}, "activateTicks": {eact2}, "breakevenTicks": {ebe} }} }}
+  }},
+  "ordersAccount": {{
+    "serializedLen": {oslen}, "accountLen": {oalen}, "dataBase64": "{odata}",
+    "decoded": {{ "bump": {obump}, "entry": {{ "active": {oact}, "assetId": {oa}, "bid": {obid}, "lots": {olots}, "limitTicks": {olim}, "stopTicks": {ostop}, "trailBps": {otrail}, "tpTicks": {otp}, "tpBps": {otpb}, "trailAfterR": {oafter}, "reason": {oreason}, "createdAt": {ocreated} }} }}
   }},
   "mandateAccount": {{
     "serializedLen": {slen}, "accountLen": {alen}, "dataBase64": "{mdata}",
     "decoded": {{
       "guardBump": {gb}, "mandateBump": {mb}, "activeMaxLeverageX100": {lev}, "activeMaxDailyLossBps": {loss},
       "activeLoosenDelaySecs": {delay}, "activeMarkets": [{am}], "tracked": [{tr}],
-      "pendingEffectiveAt": {pea}, "dayIndex": {di}, "dayStartEquity": {dse}, "dayNetFlows": {dnf}, "createdAt": {ca}
+      "pendingEffectiveAt": {pea}, "dayIndex": {di}, "dayStartEquity": {dse}, "dayNetFlows": {dnf}, "createdAt": {ca},
+      "activeCooldownLosses": {acl}, "activeCooldownWindowSecs": {acw}, "activeCooldownSecs": {acs},
+      "lossTimes": [{lt}], "cooldownUntil": {cu}
     }}
   }},
   "flightBuilder": {{ "authority": "{bauth}", "traderAccount": "{btrader}" }},
-  "logs": {{ "ok": {ok}, "refused": {refused}, "stopSet": {stopset}, "stopCrank": {stopcrank} }},
+  "logs": {{ "ok": {ok}, "refused": {refused}, "stopSet": {stopset}, "stopCrank": {stopcrank}, "orderPlaced": {oplaced}, "orderCrank": {ocrank} }},
   "instructions": [
     {examples}
   ]
@@ -142,6 +177,36 @@ fn write_contract_fixtures() {
         t5 = tag(tags::UPDATE_LIMITS),
         t6 = tag(tags::SET_STOP),
         t7 = tag(tags::CRANK_STOP),
+        t8 = tag(tags::SET_ORDER),
+        t9 = tag(tags::CRANK_ORDER),
+        ordersk = orders_of(&t.owner),
+        etp = e0.tp_ticks,
+        etpb = e0.tp_bps,
+        eact2 = e0.activate_ticks,
+        ebe = e0.breakeven_ticks,
+        oslen = tilt::orders::Orders::SERIALIZED_LEN,
+        oalen = tilt::orders::Orders::ACCOUNT_LEN,
+        odata = b64(&orders_data),
+        obump = ob.bump,
+        oact = o0.active,
+        oa = o0.asset_id,
+        obid = o0.bid,
+        olots = o0.lots,
+        olim = o0.limit_ticks,
+        ostop = o0.stop_ticks,
+        otrail = o0.trail_bps,
+        otp = o0.tp_ticks,
+        otpb = o0.tp_bps,
+        oafter = o0.trail_after_r,
+        oreason = o0.reason,
+        ocreated = o0.created_at,
+        oplaced = serde_like(&placed_line),
+        ocrank = serde_like(&waiting_line),
+        acl = m.active.cooldown_losses,
+        acw = m.active.cooldown_window_secs,
+        acs = m.active.cooldown_secs,
+        lt = m.loss_times.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","),
+        cu = m.cooldown_until,
         stopsk = stops_of(&t.owner),
         sslen = tilt::stops::Stops::SERIALIZED_LEN,
         salen = tilt::stops::Stops::ACCOUNT_LEN,

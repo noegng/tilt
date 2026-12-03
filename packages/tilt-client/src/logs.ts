@@ -32,6 +32,9 @@ export const TILT_ERRORS: Record<number, string> = {
   6010: "StopBeyondMandate",
   6011: "NoPosition",
   6012: "InvalidStops",
+  6013: "CoolingOff",
+  6014: "TakeProfitWrongSide",
+  6015: "InvalidOrders",
 };
 
 const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
@@ -125,6 +128,22 @@ export function explainFailure(logs: readonly string[], opts: ExplainOptions = {
         code,
         title: "Stop on the wrong side of the price",
         detail: "A long's stop goes below the price, a short's above.",
+      };
+    }
+    if (code === 6013) {
+      return {
+        by: "tilt",
+        code,
+        title: "Cooling off after losing trades",
+        detail: `Your mandate pauses new risk until ${fmtTime(Number(f.until))}. Closing is still allowed.`,
+      };
+    }
+    if (code === 6014) {
+      return {
+        by: "tilt",
+        code,
+        title: "Take-profit on the wrong side of the price",
+        detail: "A long's take-profit goes above the price, a short's below.",
       };
     }
     if (code === 6011) {

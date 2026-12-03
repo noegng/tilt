@@ -68,3 +68,20 @@ export function noiseRate(
   }
   return { rate: hit / n, hours: (candles[candles.length - 1].t - candles[0].t) / 3600 };
 }
+
+/** R = the distance from entry to stop: the unit a trader counts gains and targets in. */
+export type RBase = { entryUsd: number; stopUsd: number };
+
+/** The price `k` R in profit (k = 1: the trailing activation; 2: a 2R take-profit). */
+export function atR(b: RBase, k: number): number {
+  // Long (stop below): entry + k·R; short (stop above): entry − k·R. Both are entry + k·(entry − stop).
+  return b.entryUsd + k * (b.entryUsd - b.stopUsd);
+}
+
+/** Where `priceUsd` stands in R (positive = profit). 0 without a stop distance. */
+export function rMultiple(b: RBase, priceUsd: number): number {
+  const r = Math.abs(b.entryUsd - b.stopUsd);
+  if (r === 0) return 0;
+  const long = b.stopUsd < b.entryUsd;
+  return ((priceUsd - b.entryUsd) / r) * (long ? 1 : -1);
+}

@@ -11,7 +11,16 @@ import {
   getProgramDerivedAddress,
 } from "@solana/kit";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { type Limits, type MarketOrder, Writer, encodeMarketOrder, encodeSetStop } from "./codec.ts";
+import {
+  type LimitOrderArgs,
+  type Limits,
+  type MarketOrder,
+  type SetStopArgs,
+  Writer,
+  encodeMarketOrder,
+  encodeSetOrder,
+  encodeSetStop,
+} from "./codec.ts";
 
 /** Program id of Tilt (same on the demo network and in tests). */
 export const TILT_PROGRAM_ID: Address = address("TiX6EPBiwmSssTqAB3LmdfSuhsEyo25qjcXFSFAVyEy");
@@ -66,6 +75,14 @@ export async function stopsAddress(owner: Address): Promise<Address> {
   return a;
 }
 
+export async function ordersAddress(owner: Address): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({
+    programAddress: TILT_PROGRAM_ID,
+    seeds: [enc.encode("orders"), getAddressEncoder().encode(owner)],
+  });
+  return a;
+}
+
 /** The guard's Phoenix trader account: PDA(["trader", guard, [0, 0]], Phoenix). */
 export async function traderAccountAddress(guard: Address): Promise<Address> {
   const [a] = await getProgramDerivedAddress({
@@ -90,6 +107,7 @@ export type TiltAccounts = {
   guard: Address;
   mandate: Address;
   stops: Address;
+  orders: Address;
   traderAccount: Address;
   guardToken: Address;
   ownerToken: Address;
@@ -102,6 +120,7 @@ export async function tiltAccounts(owner: Address, phoenixMint: Address): Promis
     guard,
     mandate: await mandateAddress(owner),
     stops: await stopsAddress(owner),
+    orders: await ordersAddress(owner),
     traderAccount: await traderAccountAddress(guard),
     guardToken: await associatedTokenAddress(guard, phoenixMint),
     ownerToken: await associatedTokenAddress(owner, phoenixMint),
@@ -308,7 +327,7 @@ export function setStopIx(
   t: TiltAccounts,
   env: PhoenixEnv,
   market: MarketAccounts,
-  args: { triggerTicks: bigint; trailBps: number; reason: number },
+  args: SetStopArgs,
 ): Instruction {
   return ix("set_stop", encodeSetStop(args, env.globalTraderIndex.length, env.activeTraderBuffer.length), [
     ro(PHOENIX_PROGRAM_ID),
@@ -341,6 +360,55 @@ export function crankStopIx(cranker: TransactionSigner, t: TiltAccounts, env: Ph
     w(env.perpAssetMap),
     w(market.orderbook),
     w(market.spline),
+    w(t.stops),
+    ...arenas(env),
+  ]);
+}
+
+/**
+ * Place a limit order kept by Tilt (`args`), or cancel the one in slot `cancelIndex`
+ * (`args` = null). It executes later only through `crankOrderIx`, with the mandate
+ * checked at that moment; the stop is placed at the fill.
+ */
+export function setOrderIx(
+  owner: TransactionSigner,
+  t: TiltAccounts,
+  market: MarketAccounts,
+  args: LimitOrderArgs | null,
+  cancelIndex?: number,
+): Instruction {
+  return ix("set_order", encodeSetOrder(args, cancelIndex), [
+    signer(owner, true),
+    w(t.mandate),
+    ro(market.orderbook),
+    w(t.orders),
+    w(t.stops),
+    ro(SYSTEM_PROGRAM_ID),
+  ]);
+}
+
+/** Anyone may send it: fills the order in slot `index` once the price reached its limit. */
+export function crankOrderIx(
+  cranker: TransactionSigner,
+  t: TiltAccounts,
+  env: PhoenixEnv,
+  market: MarketAccounts,
+  index: number,
+): Instruction {
+  return ix("crank_order", new Writer().u8(index).u8(env.globalTraderIndex.length).u8(env.activeTraderBuffer.length).done(), [
+    ro(PHOENIX_PROGRAM_ID),
+    ro(HAWKEYE_PROGRAM_ID),
+    ro(env.logAuthority),
+    w(env.globalConfig),
+    signer(cranker, false),
+    ro(t.owner),
+    w(t.mandate),
+    ro(t.guard),
+    w(t.traderAccount),
+    w(env.perpAssetMap),
+    w(market.orderbook),
+    w(market.spline),
+    w(t.orders),
     w(t.stops),
     ...arenas(env),
   ]);

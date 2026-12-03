@@ -6,6 +6,7 @@
 
 mod cpi;
 pub mod error;
+pub mod orders;
 pub mod params;
 mod processor;
 pub mod rules;
@@ -20,7 +21,7 @@ use pinocchio::pubkey::Pubkey;
 use pinocchio::{ProgramResult, entrypoint, msg};
 
 pub use params::{
-    CrankStopArgs, FlowArgs, InitMandateArgs, SetStopArgs, MarketOrderCpiParams, PlaceOrderArgs, UpdateLimitsArgs, tags,
+    CrankOrderArgs, CrankStopArgs, FlowArgs, SetOrderArgs, InitMandateArgs, SetStopArgs, MarketOrderCpiParams, PlaceOrderArgs, UpdateLimitsArgs, tags,
 };
 pub use processor::{GUARD_SEED, MANDATE_SEED};
 
@@ -54,6 +55,10 @@ pub fn process_instruction(
         processor::set_stop(accounts, &parse(data)?)
     } else if tag == compute_discriminant(tags::CRANK_STOP) {
         processor::crank_stop(accounts, &parse(data)?)
+    } else if tag == compute_discriminant(tags::SET_ORDER) {
+        processor::set_order(accounts, &parse(data)?)
+    } else if tag == compute_discriminant(tags::CRANK_ORDER) {
+        processor::crank_order(accounts, &parse(data)?)
     } else {
         msg!("tilt: unknown instruction");
         Err(ProgramError::InvalidInstructionData)

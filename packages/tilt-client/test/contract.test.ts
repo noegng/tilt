@@ -87,7 +87,13 @@ describe("Tilt contract (Rust ↔ TS)", () => {
 
   test("instructions are byte-identical", async () => {
     const t = await tiltAccounts(owner, phxMint);
-    const limits = { maxLeverageX100: 500, maxDailyLossBps: 300, loosenDelaySecs: 86_400, markets: [SOL, BTC] };
+    const limits = {
+      maxLeverageX100: 500,
+      maxDailyLossBps: 300,
+      loosenDelaySecs: 86_400,
+      markets: [SOL, BTC],
+      cooldown: { losses: 2, windowSecs: 1_800, secs: 900 },
+    };
     expectSame("init_mandate", initMandateIx(ownerSigner, t, limits));
     expectSame(
       "update_limits",
@@ -129,6 +135,9 @@ describe("Tilt contract (Rust ↔ TS)", () => {
     expect(m.dayStartEquity).toBe(BigInt(d.dayStartEquity));
     expect(m.dayNetFlows).toBe(BigInt(d.dayNetFlows));
     expect(m.createdAt).toBe(d.createdAt);
+    expect(m.active.cooldown).toEqual({ losses: d.activeCooldownLosses, windowSecs: d.activeCooldownWindowSecs, secs: d.activeCooldownSecs });
+    expect(m.lossTimes).toEqual(d.lossTimes);
+    expect(m.cooldownUntil).toBe(d.cooldownUntil);
     expect(Buffer.from(m.owner)).toEqual(Buffer.from(Buffer.from(contract.mandateAccount.dataBase64, "base64").subarray(11, 43)));
   });
 
@@ -143,6 +152,10 @@ describe("Tilt contract (Rust ↔ TS)", () => {
     const loss = explainFailure(["Program log: TILT|v1|REFUSED|code=6002|loss_bps=310|limit_bps=300|reopen=1765238400"]);
     expect(loss.title).toBe("Today's loss 3.10% ≥ 3.00%");
     expect(loss.detail).toContain("00:00 UTC");
+    const cool = explainFailure(["Program log: TILT|v1|REFUSED|code=6013|until=1765238400"]);
+    expect(cool.code).toBe(6013);
+    expect(cool.title).toBe("Cooling off after losing trades");
+    expect(cool.detail).toContain("UTC");
     const phx = explainFailure(["Program log: MarginInsufficient: Insufficient margin"]);
     expect(phx.by).toBe("phoenix");
   });

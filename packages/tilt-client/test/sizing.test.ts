@@ -53,3 +53,30 @@ describe("how often a stop that close would have been hit by noise (measured, no
     expect(noiseRate(candles.slice(0, 50), { long: true, distFrac: 0.01, horizonMin: 60 })).toBeNull();
   });
 });
+
+describe("R multiples", () => {
+  test("take-profit at k R and trailing from 1R, long and short", async () => {
+    const { atR, rMultiple } = await import("../src/sizing.ts");
+    expect(atR({ entryUsd: 100, stopUsd: 98 }, 2)).toBeCloseTo(104);
+    expect(atR({ entryUsd: 100, stopUsd: 102 }, 1.5)).toBeCloseTo(97);
+    expect(rMultiple({ entryUsd: 100, stopUsd: 98 }, 103)).toBeCloseTo(1.5);
+    expect(rMultiple({ entryUsd: 100, stopUsd: 102 }, 101)).toBeCloseTo(-0.5);
+    expect(rMultiple({ entryUsd: 100, stopUsd: 100 }, 101)).toBe(0);
+  });
+});
+
+describe("open orders", () => {
+  test("ticks become dollars, empty prices null", async () => {
+    const { openOrders } = await import("../src/views.ts");
+    const m = { symbol: "BTC", assetId: 0, baseLotDecimals: 4, tickSize: 100 } as never;
+    const [o] = openOrders(
+      [{ index: 2, assetId: 0, bid: true, lots: 30n, limitTicks: 95_000n, stopTicks: 93_000n, trailBps: 0, tpTicks: 0n, tpBps: 0, trailAfterR: false, reason: 0, createdAt: 5 }],
+      [m],
+    );
+    expect(o.index).toBe(2);
+    expect(o.size).toBeCloseTo(0.003);
+    expect(o.limitUsd).toBeCloseTo(95_000);
+    expect(o.stopUsd).toBeCloseTo(93_000);
+    expect(o.tpUsd).toBeNull();
+  });
+});

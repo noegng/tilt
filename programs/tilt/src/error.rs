@@ -19,6 +19,11 @@ pub enum TiltError {
     StopBeyondMandate = 6010,
     NoPosition = 6011,
     InvalidStops = 6012,
+    /// Too many losing closes in a short time: new risk waits (closing is allowed).
+    CoolingOff = 6013,
+    /// A long's take-profit must be above the price, a short's below.
+    TakeProfitWrongSide = 6014,
+    InvalidOrders = 6015,
 }
 
 impl From<TiltError> for ProgramError {

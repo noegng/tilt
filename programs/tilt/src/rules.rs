@@ -1,7 +1,7 @@
 //! Pure mandate rules (no Solana calls): unit-tested natively.
 
 use crate::error::TiltError;
-use crate::state::{Limits, MAX_MARKETS, Mandate};
+use crate::state::{Limits, MAX_COOLDOWN_LOSSES, MAX_MARKETS, Mandate};
 
 #[cfg(feature = "demo-clock")]
 pub const DAY_SECS: i64 = 600;
@@ -18,6 +18,8 @@ pub const MIN_LEVERAGE_X100: u16 = 100;
 pub const MAX_LEVERAGE_X100: u16 = 5_000;
 pub const MIN_DAILY_LOSS_BPS: u16 = 50;
 pub const MAX_DAILY_LOSS_BPS: u16 = 5_000;
+pub const MIN_COOLDOWN_SECS: u32 = 60;
+pub const MAX_COOLDOWN_SECS: u32 = 86_400;
 
 pub fn validate_limits(l: &Limits) -> Result<(), TiltError> {
     let lev_ok = (MIN_LEVERAGE_X100..=MAX_LEVERAGE_X100).contains(&l.max_leverage_x100);
@@ -37,7 +39,67 @@ pub fn validate_limits(l: &Limits) -> Result<(), TiltError> {
     if l.markets[count..].iter().any(|&m| m != 0) {
         return Err(TiltError::InvalidLimits);
     }
+    let secs = MIN_COOLDOWN_SECS..=MAX_COOLDOWN_SECS;
+    let cooldown_ok = if l.cooldown_losses == 0 {
+        l.cooldown_window_secs == 0 && l.cooldown_secs == 0
+    } else {
+        l.cooldown_losses as usize <= MAX_COOLDOWN_LOSSES
+            && secs.contains(&l.cooldown_window_secs)
+            && secs.contains(&l.cooldown_secs)
+    };
+    if !cooldown_ok {
+        return Err(TiltError::InvalidLimits);
+    }
     Ok(())
+}
+
+/// The cooling-off rule of `new` is at least as strict as `cur`'s: on where it was off,
+/// or fewer losses needed, over a window at least as long, for a pause at least as long.
+fn cooldown_tighter_or_equal(new: &Limits, cur: &Limits) -> bool {
+    if new.cooldown_losses == 0 {
+        return cur.cooldown_losses == 0;
+    }
+    cur.cooldown_losses == 0
+        || (new.cooldown_losses <= cur.cooldown_losses
+            && new.cooldown_window_secs >= cur.cooldown_window_secs
+            && new.cooldown_secs >= cur.cooldown_secs)
+}
+
+/// A position was reduced with this realized PnL (quote lots). A loss is remembered; once
+/// `cooldown_losses` of them fall within the window, new risk is refused for `cooldown_secs`.
+/// Returns the end of the cooling-off it started, if any.
+pub fn record_close(m: &mut Mandate, now: i64, realized: i64) -> Option<i64> {
+    let l = m.active;
+    if realized >= 0 || l.cooldown_losses == 0 {
+        return None;
+    }
+    m.loss_times.rotate_right(1);
+    // 0 marks an empty slot; a close at time 0 (only in tests) is stored as 1.
+    m.loss_times[0] = now.max(1);
+    let recent = m
+        .loss_times
+        .iter()
+        .filter(|&&t| t != 0 && now - t <= l.cooldown_window_secs as i64)
+        .count();
+    if recent >= l.cooldown_losses as usize {
+        m.cooldown_until = now + l.cooldown_secs as i64;
+        m.loss_times = [0; MAX_COOLDOWN_LOSSES];
+        return Some(m.cooldown_until);
+    }
+    None
+}
+
+/// End of the current cooling-off, if new risk is refused now.
+pub fn cooling_off(m: &Mandate, now: i64) -> Option<i64> {
+    (now < m.cooldown_until).then_some(m.cooldown_until)
+}
+
+/// Realized PnL of closing `closed_lots` out of `lots_before`, pro rata of the unrealized PnL.
+pub fn realized_share(unrealized_before: i64, lots_before: u64, closed_lots: u64) -> i64 {
+    if lots_before == 0 {
+        return 0;
+    }
+    (unrealized_before as i128 * closed_lots.min(lots_before) as i128 / lots_before as i128) as i64
 }
 
 pub fn day_index(now: i64) -> i64 {
@@ -85,6 +147,11 @@ pub fn update_limits(m: &mut Mandate, new: &Limits, now: i64) -> Result<(), Tilt
     }
     if new.loosen_delay_secs >= cur.loosen_delay_secs {
         immediate.loosen_delay_secs = new.loosen_delay_secs;
+    }
+    if cooldown_tighter_or_equal(new, &cur) {
+        immediate.cooldown_losses = new.cooldown_losses;
+        immediate.cooldown_window_secs = new.cooldown_window_secs;
+        immediate.cooldown_secs = new.cooldown_secs;
     }
     // Markets: the intersection applies now; additions wait.
     let mut kept = [0u32; MAX_MARKETS];
@@ -181,13 +248,18 @@ pub enum Verdict {
     Allowed { lev_x100: u64, loss_bps: u64, reduced: bool },
     DailyLoss { loss_bps: u64, limit_bps: u64, reopen_at: i64 },
     Leverage { lev_x100: u64, limit_x100: u64 },
+    /// Too many losing closes in a short time: new risk waits until `until`.
+    CoolingOff { until: i64 },
 }
 
-pub fn evaluate(m: &Mandate, pre: &Snapshot, post: &Snapshot) -> Verdict {
+pub fn evaluate(m: &Mandate, pre: &Snapshot, post: &Snapshot, now: i64) -> Verdict {
     let loss = loss_bps(m, post.equity);
     let lev = leverage_x100(post);
     if post.initial_margin <= pre.initial_margin && post.notional <= pre.notional {
         return Verdict::Allowed { lev_x100: lev, loss_bps: loss, reduced: true };
+    }
+    if let Some(until) = cooling_off(m, now) {
+        return Verdict::CoolingOff { until };
     }
     let limit_loss = m.active.max_daily_loss_bps as u64;
     if loss >= limit_loss {
@@ -223,10 +295,13 @@ pub struct Intent {
 /// order fills completely: new risk while the day is locked, or leverage over the limit.
 /// Orders that do not grow the position go to the post-trade check (closing is always allowed).
 /// Never stricter than `evaluate` for a full fill: same rules, pre-trade equity (higher).
-pub fn precheck(m: &Mandate, pre: &Snapshot, i: &Intent) -> Option<Verdict> {
+pub fn precheck(m: &Mandate, pre: &Snapshot, i: &Intent, now: i64) -> Option<Verdict> {
     let after = i.base_lots_pre.saturating_add(i.order_lots);
     if after.unsigned_abs() <= i.base_lots_pre.unsigned_abs() {
         return None;
+    }
+    if let Some(until) = cooling_off(m, now) {
+        return Some(Verdict::CoolingOff { until });
     }
     let loss = loss_bps(m, pre.equity);
     let limit_loss = m.active.max_daily_loss_bps as u64;
@@ -265,6 +340,7 @@ mod tests {
             loosen_delay_secs: delay,
             market_count: markets.len() as u8,
             markets: [0; MAX_MARKETS],
+            ..Default::default()
         };
         l.markets[..markets.len()].copy_from_slice(markets);
         l
@@ -400,7 +476,7 @@ mod tests {
         let pre = Snapshot { equity: 10_000, initial_margin: 0, notional: 0 };
         let post = Snapshot { equity: 9_990, initial_margin: 1_500, notional: 30_000 };
         assert_eq!(
-            evaluate(&m, &pre, &post),
+            evaluate(&m, &pre, &post, 0),
             Verdict::Allowed { lev_x100: 300, loss_bps: 10, reduced: false }
         );
     }
@@ -411,7 +487,7 @@ mod tests {
         let pre = Snapshot { equity: 10_000, initial_margin: 0, notional: 0 };
         let post = Snapshot { equity: 9_990, initial_margin: 9_000, notional: 199_800 };
         assert_eq!(
-            evaluate(&m, &pre, &post),
+            evaluate(&m, &pre, &post, 0),
             Verdict::Leverage { lev_x100: 2_000, limit_x100: 500 }
         );
     }
@@ -422,7 +498,7 @@ mod tests {
         let pre = Snapshot { equity: 9_690, initial_margin: 0, notional: 0 };
         let post = Snapshot { equity: 9_689, initial_margin: 100, notional: 2_000 };
         assert_eq!(
-            evaluate(&m, &pre, &post),
+            evaluate(&m, &pre, &post, 0),
             Verdict::DailyLoss { loss_bps: 311, limit_bps: 300, reopen_at: DAY_SECS }
         );
     }
@@ -433,11 +509,11 @@ mod tests {
         // Deep in loss and above leverage, the order only reduces exposure.
         let pre = Snapshot { equity: 1_000, initial_margin: 5_000, notional: 100_000 };
         let post = Snapshot { equity: 900, initial_margin: 2_000, notional: 40_000 };
-        assert!(matches!(evaluate(&m, &pre, &post), Verdict::Allowed { reduced: true, .. }));
+        assert!(matches!(evaluate(&m, &pre, &post, 0), Verdict::Allowed { reduced: true, .. }));
         // Negative equity: closing still allowed.
         let pre = Snapshot { equity: -50, initial_margin: 5_000, notional: 100_000 };
         let post = Snapshot { equity: -60, initial_margin: 0, notional: 0 };
-        assert!(matches!(evaluate(&m, &pre, &post), Verdict::Allowed { reduced: true, .. }));
+        assert!(matches!(evaluate(&m, &pre, &post, 0), Verdict::Allowed { reduced: true, .. }));
     }
 
     #[test]
@@ -445,9 +521,9 @@ mod tests {
         let m = day_started(10_000);
         let pre = Snapshot { equity: 10_000, initial_margin: 1_000, notional: 20_000 };
         let post = Snapshot { equity: 9_990, initial_margin: 5_000, notional: 40_000 };
-        assert!(matches!(evaluate(&m, &pre, &post), Verdict::Allowed { reduced: false, .. }));
+        assert!(matches!(evaluate(&m, &pre, &post, 0), Verdict::Allowed { reduced: false, .. }));
         let post_big = Snapshot { equity: 9_990, initial_margin: 9_000, notional: 60_000 };
-        let lev = evaluate(&m, &pre, &post_big);
+        let lev = evaluate(&m, &pre, &post_big, 0);
         assert!(matches!(lev, Verdict::Leverage { .. }));
     }
 
@@ -456,7 +532,7 @@ mod tests {
         let m = day_started(10_000);
         let pre = Snapshot { equity: 0, initial_margin: 0, notional: 0 };
         let post = Snapshot { equity: -1, initial_margin: 10, notional: 100 };
-        assert!(matches!(evaluate(&m, &pre, &post), Verdict::DailyLoss { .. }));
+        assert!(matches!(evaluate(&m, &pre, &post, 0), Verdict::DailyLoss { .. }));
     }
 
     #[test]
@@ -464,9 +540,9 @@ mod tests {
         let m = day_started(1_000);
         let pre = Snapshot { equity: 1_000, initial_margin: 0, notional: 0 };
         let i = Intent { base_lots_pre: 0, order_lots: 60, mark_per_lot: 100, value_pre: 0 };
-        assert_eq!(precheck(&m, &pre, &i), Some(Verdict::Leverage { lev_x100: 600, limit_x100: 500 }));
+        assert_eq!(precheck(&m, &pre, &i, 0), Some(Verdict::Leverage { lev_x100: 600, limit_x100: 500 }));
         let ok = Intent { order_lots: 50, ..i };
-        assert_eq!(precheck(&m, &pre, &ok), None, "exactly 5x is allowed");
+        assert_eq!(precheck(&m, &pre, &ok, 0), None, "exactly 5x is allowed");
     }
 
     #[test]
@@ -474,7 +550,7 @@ mod tests {
         let m = day_started(1_000);
         let pre = Snapshot { equity: 1_000, initial_margin: 0, notional: 3_000 };
         let i = Intent { base_lots_pre: 30, order_lots: 30, mark_per_lot: 100, value_pre: 3_000 };
-        assert_eq!(precheck(&m, &pre, &i), Some(Verdict::Leverage { lev_x100: 600, limit_x100: 500 }));
+        assert_eq!(precheck(&m, &pre, &i, 0), Some(Verdict::Leverage { lev_x100: 600, limit_x100: 500 }));
     }
 
     #[test]
@@ -482,7 +558,7 @@ mod tests {
         let m = day_started(1_000);
         let pre = Snapshot { equity: 960, initial_margin: 0, notional: 1_000 };
         let i = Intent { base_lots_pre: 10, order_lots: 1, mark_per_lot: 100, value_pre: 1_000 };
-        assert_eq!(precheck(&m, &pre, &i), Some(Verdict::DailyLoss { loss_bps: 400, limit_bps: 300, reopen_at: DAY_SECS }));
+        assert_eq!(precheck(&m, &pre, &i, 0), Some(Verdict::DailyLoss { loss_bps: 400, limit_bps: 300, reopen_at: DAY_SECS }));
     }
 
     #[test]
@@ -491,10 +567,99 @@ mod tests {
         let locked = Snapshot { equity: 900, initial_margin: 0, notional: 5_000 };
         for order_lots in [-10, -50, -100] {
             let i = Intent { base_lots_pre: 50, order_lots, mark_per_lot: 100, value_pre: 5_000 };
-            assert_eq!(precheck(&m, &locked, &i), None, "{order_lots}");
+            assert_eq!(precheck(&m, &locked, &i, 0), None, "{order_lots}");
         }
         // Flipping to a bigger short is new risk.
         let flip = Intent { base_lots_pre: 50, order_lots: -101, mark_per_lot: 100, value_pre: 5_000 };
-        assert!(matches!(precheck(&m, &locked, &flip), Some(Verdict::DailyLoss { .. })));
+        assert!(matches!(precheck(&m, &locked, &flip, 0), Some(Verdict::DailyLoss { .. })));
     }
+
+    fn with_cooldown(losses: u8, window: u32, pause: u32) -> Mandate {
+        let mut l = limits(500, 300, DAY, &[SOL]);
+        l.cooldown_losses = losses;
+        l.cooldown_window_secs = window;
+        l.cooldown_secs = pause;
+        mandate(l)
+    }
+
+    #[test]
+    fn cooldown_bounds() {
+        let ok = |n: u8, w: u32, p: u32| {
+            let mut l = limits(500, 300, DAY, &[SOL]);
+            (l.cooldown_losses, l.cooldown_window_secs, l.cooldown_secs) = (n, w, p);
+            validate_limits(&l).is_ok()
+        };
+        assert!(ok(0, 0, 0), "off");
+        assert!(ok(2, 1_800, 900));
+        assert!(!ok(0, 1_800, 900), "off must not carry a window");
+        assert!(!ok(4, 1_800, 900), "at most 3 losses remembered");
+        assert!(!ok(2, MIN_COOLDOWN_SECS - 1, 900));
+        assert!(!ok(2, 1_800, MAX_COOLDOWN_SECS + 1));
+    }
+
+    #[test]
+    fn two_losing_closes_in_the_window_start_a_cooling_off() {
+        let mut m = with_cooldown(2, 1_800, 900);
+        assert_eq!(record_close(&mut m, 1_000, 5), None, "a win is not counted");
+        assert_eq!(record_close(&mut m, 1_000, -1), None);
+        assert_eq!(cooling_off(&m, 1_001), None);
+        assert_eq!(record_close(&mut m, 2_000, -1), Some(2_900));
+        assert_eq!(cooling_off(&m, 2_899), Some(2_900));
+        assert_eq!(cooling_off(&m, 2_900), None);
+    }
+
+    #[test]
+    fn losses_outside_the_window_do_not_add_up() {
+        let mut m = with_cooldown(2, 1_800, 900);
+        record_close(&mut m, 1_000, -1);
+        assert_eq!(record_close(&mut m, 2_801, -1), None, "1 801 s apart");
+        assert_eq!(record_close(&mut m, 2_900, -1), Some(3_800));
+    }
+
+    #[test]
+    fn cooling_off_refuses_new_risk_but_never_a_close() {
+        let mut m = with_cooldown(1, 600, 300);
+        record_close(&mut m, 100, -1);
+        let pre = Snapshot { equity: 10_000, initial_margin: 0, notional: 0 };
+        let grow = Intent { base_lots_pre: 0, order_lots: 1, mark_per_lot: 1, value_pre: 0 };
+        assert_eq!(precheck(&m, &pre, &grow, 200), Some(Verdict::CoolingOff { until: 400 }));
+        let shrink = Intent { base_lots_pre: 5, order_lots: -2, mark_per_lot: 1, value_pre: 5 };
+        assert_eq!(precheck(&m, &pre, &shrink, 200), None);
+        let post_more = Snapshot { equity: 10_000, initial_margin: 10, notional: 10 };
+        assert_eq!(evaluate(&m, &pre, &post_more, 200), Verdict::CoolingOff { until: 400 });
+        assert!(matches!(evaluate(&m, &pre, &pre, 200), Verdict::Allowed { reduced: true, .. }));
+        roll_day(&mut m, 400, 10_000); // a trading day with no loss yet
+        assert!(matches!(evaluate(&m, &pre, &post_more, 400), Verdict::Allowed { reduced: false, .. }));
+    }
+
+    #[test]
+    fn switching_cooling_off_on_or_stricter_is_immediate_off_or_softer_waits() {
+        let mut m = mandate(limits(500, 300, DAY, &[SOL]));
+        let mut on = limits(500, 300, DAY, &[SOL]);
+        (on.cooldown_losses, on.cooldown_window_secs, on.cooldown_secs) = (2, 1_800, 900);
+        update_limits(&mut m, &on, 0).unwrap();
+        assert_eq!(m.active.cooldown_losses, 2, "on: immediate");
+        assert_eq!(m.pending_effective_at, 0);
+        let mut softer = on;
+        softer.cooldown_secs = 300;
+        update_limits(&mut m, &softer, 10).unwrap();
+        assert_eq!(m.active.cooldown_secs, 900, "shorter pause waits");
+        assert_eq!(m.pending_effective_at, 10 + DAY as i64);
+        update_limits(&mut m, &limits(500, 300, DAY, &[SOL]), 20).unwrap();
+        assert_eq!(m.active.cooldown_losses, 2, "off waits");
+    }
+
+    #[test]
+    fn realized_share_is_pro_rata() {
+        assert_eq!(realized_share(-100, 10, 5), -50);
+        assert_eq!(realized_share(-100, 10, 20), -100);
+        assert_eq!(realized_share(30, 0, 1), 0);
+    }
+
+    #[test]
+    fn a_loss_at_time_zero_still_counts() {
+        let mut m = with_cooldown(1, 1_800, 900);
+        assert_eq!(record_close(&mut m, 0, -1), Some(900));
+    }
+
 }
