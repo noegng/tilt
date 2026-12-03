@@ -538,7 +538,7 @@ export function Ticket({
             <li className="detail">
               Size: <strong>{usd(notional, 0)}</strong> ≈{" "}
               {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol},
-              limit price {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1%)
+              {isLimit ? ` fills at ${price(limitPrice)} or better` : ` limit price ${price(p * (side === Side.Bid ? 1.01 : 0.99))} (1%)`}
             </li>
             <li>
               Leverage after the order:{" "}
@@ -552,6 +552,7 @@ export function Ticket({
               · your mandate: {lev(m.active.maxLeverageX100)}
               <LimitBar value={levAfter} max={m.active.maxLeverageX100} label="Leverage after the order" />
             </li>
+            {isLimit ? null : (
             <li>
               Execution (Hawkeye quote on the book):{" "}
               {q ? (
@@ -583,6 +584,7 @@ export function Ticket({
                 <span className="muted">fee ≈ {usd(fee)}…</span>
               )}
             </li>
+            )}
             {cfg.flightBuilder ? (
               <li className="detail">
                 Tilt fee: {cfg.flightBuilder.feeBps} bp ≈ {usd((notional * cfg.flightBuilder.feeBps) / 10_000)}, charged by Phoenix Flight
