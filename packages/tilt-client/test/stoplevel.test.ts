@@ -30,6 +30,7 @@ describe("suggested stop", () => {
     expect(s.priceUsd).toBeCloseTo(97);
     expect(s.reason).toBe(StopReason.Volatility);
     expect(s.trailBps).toBe(300);
+    expect(s.atrMultiple).toBeCloseTo(1.5);
   });
 
   test("short mirrors it", () => {
@@ -78,6 +79,7 @@ describe("suggested stop", () => {
     const s = suggestStop({ ...base, long: true, capUsd: 98 });
     expect(s.priceUsd).toBeCloseTo(98);
     expect(s.reason).toBe(StopReason.Mandate);
+    expect(s.atrMultiple).toBeCloseTo(1); // 2 $ from the price, ATR 2 $: inside the noise
     expect(suggestStop({ ...base, long: false, capUsd: 101.5 }).priceUsd).toBeCloseTo(101.5);
   });
 

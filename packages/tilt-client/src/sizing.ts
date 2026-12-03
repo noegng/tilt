@@ -1,0 +1,70 @@
+// Position size from the risk, the way a leveraged trader sizes: the stop is where the
+// market says, the size is what makes a stop-out cost what you accept to lose.
+
+export type Sized = {
+  /** base units */
+  size: number;
+  notionalUsd: number;
+  /** loss if the stop is hit, fees both ways included */
+  riskUsd: number;
+  cappedBy: "budget" | "leverage" | null;
+};
+
+export function sizeFromRisk(o: {
+  riskUsd: number;
+  entryUsd: number;
+  stopUsd: number;
+  /** taker fee rate, paid on entry and on exit */
+  feeRate: number;
+  /** what is left of today's loss limit */
+  budgetUsd?: number;
+  /** largest notional the mandate's leverage allows for this order */
+  maxNotionalUsd?: number;
+}): Sized {
+  const perUnit = Math.abs(o.entryUsd - o.stopUsd) + 2 * o.feeRate * o.entryUsd;
+  if (!(o.entryUsd > 0) || Math.abs(o.entryUsd - o.stopUsd) <= 0 || !(o.riskUsd > 0)) {
+    return { size: 0, notionalUsd: 0, riskUsd: 0, cappedBy: null };
+  }
+  let risk = o.riskUsd;
+  let cappedBy: Sized["cappedBy"] = null;
+  if (o.budgetUsd !== undefined && risk > o.budgetUsd) {
+    risk = Math.max(0, o.budgetUsd);
+    cappedBy = "budget";
+  }
+  let size = risk / perUnit;
+  if (o.maxNotionalUsd !== undefined && size * o.entryUsd > o.maxNotionalUsd) {
+    size = Math.max(0, o.maxNotionalUsd) / o.entryUsd;
+    cappedBy = "leverage";
+  }
+  return { size, notionalUsd: size * o.entryUsd, riskUsd: size * perUnit, cappedBy };
+}
+
+/** What can still be lost today before the mandate locks the day (program's rule). */
+export function dayBudget(o: { baseUsd: number; equityUsd: number; maxDailyLossBps: number }): number {
+  if (!(o.baseUsd > 0)) return 0;
+  return Math.max(0, (o.baseUsd * o.maxDailyLossBps) / 10_000 - (o.baseUsd - o.equityUsd));
+}
+
+/**
+ * Share of past moments (1 min candles) after which the price went `distFrac` against the
+ * position within `horizonMin` minutes. Null under 2 hours of history.
+ */
+export function noiseRate(
+  candles: readonly { t: number; h: number; l: number; c: number }[],
+  o: { long: boolean; distFrac: number; horizonMin: number },
+): { rate: number; hours: number } | null {
+  const n = candles.length - o.horizonMin;
+  if (n < 60) return null;
+  let hit = 0;
+  for (let i = 0; i < n; i++) {
+    const ref = candles[i].c;
+    const level = o.long ? ref * (1 - o.distFrac) : ref * (1 + o.distFrac);
+    for (let j = i + 1; j <= i + o.horizonMin; j++) {
+      if (o.long ? candles[j].l <= level : candles[j].h >= level) {
+        hit++;
+        break;
+      }
+    }
+  }
+  return { rate: hit / n, hours: (candles[candles.length - 1].t - candles[0].t) / 3600 };
+}

@@ -17,6 +17,8 @@ export type SuggestedStop = {
   trailBps: number;
   /** 15-min ATR used, if any */
   atrUsd: number | null;
+  /** distance to the price in ATRs: under 1, ordinary noise can reach the stop */
+  atrMultiple: number | null;
   /** the cluster the stop sits beyond, if any */
   cluster: { liqUsd: number; valueUsd: number } | null;
   /** a cluster the stop should sit beyond, but the mandate's limit is closer: a smaller size would allow it */
@@ -126,7 +128,7 @@ export function suggestStop(input: {
     cluster = null;
   }
   const trailBps = Math.max(10, Math.min(5_000, Math.round((Math.abs(mark - price) / mark) * 10_000)));
-  return { priceUsd: price, reason, trailBps, atrUsd: atr, cluster, clusterBeyondMandate };
+  return { priceUsd: price, reason, trailBps, atrUsd: atr, atrMultiple: atr ? Math.abs(mark - price) / atr : null, cluster, clusterBeyondMandate };
 }
 
 /** The price at which today's loss reaches the limit after an order, for that market's position. */

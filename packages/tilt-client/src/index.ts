@@ -7,3 +7,4 @@ export * from "./tx.ts";
 export * from "./preview.ts";
 export * from "./liqmap.ts";
 export * from "./stoplevel.ts";
+export * from "./sizing.ts";

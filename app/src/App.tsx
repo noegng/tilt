@@ -14,6 +14,8 @@ import { useTilt } from "./useTilt.ts";
 export function App() {
   const tilt = useTilt();
   const { health, wallet } = tilt;
+  const [pro, setPro] = useState(() => localStorage.getItem("tilt-pro") === "1");
+  useEffect(() => localStorage.setItem("tilt-pro", pro ? "1" : "0"), [pro]);
   const hasMandate = !!(tilt.loaded && tilt.snap?.mandate);
   // Signing happens at the bottom of the intro; the app starts at the top.
   useEffect(() => {
@@ -43,7 +45,7 @@ export function App() {
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
 
   return (
-    <div className={`app ${tilt.loaded && tilt.snap?.mandate ? "" : "is-intro"}`}>
+    <div className={`app ${tilt.loaded && tilt.snap?.mandate ? "" : "is-intro"} ${pro ? "pro" : ""}`}>
       <header className="top">
         <div className="brand">
           <span className="mark" aria-hidden="true" />
@@ -57,6 +59,16 @@ export function App() {
             </span>
           ) : null}
           {wallet ? <span className="wallet">wallet {short(wallet.address)}</span> : null}
+          {tilt.snap?.mandate ? (
+            <button
+              className={`pro-toggle ${pro ? "on" : ""}`}
+              aria-pressed={pro}
+              title="Pro mode: fewer words, keyboard shortcuts"
+              onClick={() => setPro((x) => !x)}
+            >
+              Pro
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -103,7 +115,7 @@ export function App() {
               <Positions tilt={tilt} />
             </div>
             <div className="col side-col">
-              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} />
+              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} pro={pro} />
               <MandateCard tilt={tilt} />
               <AccountCard tilt={tilt} />
               <Journal tilt={tilt} />

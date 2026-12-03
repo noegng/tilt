@@ -177,6 +177,7 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
   return (
     <div className="stop-cell">
       <span className="stop-price">{price(p.stop.triggerUsd)}</span>
+      <span className="stop-risk">−{usd(Math.abs(p.size) * Math.abs(p.markUsd - p.stop.triggerUsd))} if hit</span>
       <span className="muted small">
         {dist.toFixed(1)}% · {STOP_REASON_TEXT[p.stop.reason]}
         {p.stop.trailBps ? ` · trails ${(p.stop.trailBps / 100).toFixed(1)}%` : ""}

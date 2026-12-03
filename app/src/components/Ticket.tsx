@@ -1,5 +1,5 @@
-import { Side, StopReason, capAfterOrder, clampStop, suggestStop } from "@tilt/client";
-import { useEffect, useRef, useState } from "react";
+import { Side, StopReason, capAfterOrder, clampStop, dayBudget, noiseRate, sizeFromRisk, suggestStop } from "@tilt/client";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
 import { STOP_REASON_TEXT, type StopPlan, type Tilt } from "../useTilt.ts";
@@ -7,6 +7,9 @@ import { api, type Candle } from "../lib/api.ts";
 import type { LiqMap as LiqMapData } from "@tilt/client";
 
 const MULTIPLES = [1, 3, 5, 10, 20];
+/** risk per trade, as a share of equity */
+const RISK_PCTS = [0.5, 1, 2];
+type SizeMode = "risk" | "leverage";
 
 export type TicketPreview = {
   liqUsd: number | null;
@@ -20,25 +23,90 @@ export function Ticket({
   symbol,
   onProjected,
   draggedStop,
+  pro = false,
 }: {
   tilt: Tilt;
   symbol: string;
   onProjected: (p: TicketPreview) => void;
   /** a stop price dragged on the chart (n changes on each drag) */
   draggedStop?: { price: number; n: number } | null;
+  /** pro mode: keyboard shortcuts */
+  pro?: boolean;
 }) {
   const cfg = tilt.cfg!;
   const s = tilt.snap!;
   const m = s.mandate!;
   const [side, setSide] = useState<Side>(Side.Bid);
   const [multiple, setMultiple] = useState(3);
+  const [mode, setMode] = useState<SizeMode>("risk");
+  const [riskPct, setRiskPct] = useState<number | "max">(1);
+  const [riskTyped, setRiskTyped] = useState<string | null>(null);
   const market = cfg.markets.find((x) => x.symbol === symbol)!;
   const p = tilt.priceOf(symbol);
   const equity = s.equityUsd;
-  const notional = Math.max(0, multiple * equity);
+  const pos = s.positions.find((x) => x.market.symbol === symbol);
+  const today = Math.floor(tilt.now / cfg.daySecs);
+  const base = m.dayIndex === today ? Number(m.dayStartEquity + m.dayNetFlows) / 1e6 : equity;
+  const budget = dayBudget({ baseUsd: base, equityUsd: equity, maxDailyLossBps: m.active.maxDailyLossBps });
+  const budgetTotal = (base * m.active.maxDailyLossBps) / 10_000;
+  // Already committed: what open positions lose if their stops are hit; a position without a stop can lose it all.
+  const committed = s.positions.reduce(
+    (a, x) => a + (x.stop ? Math.abs(x.size) * Math.abs((tilt.priceOf(x.market.symbol) || x.markUsd) - x.stop.triggerUsd) : budget),
+    0,
+  );
+  const free = Math.max(0, budget - committed);
+  const dirSign = side === Side.Bid ? 1 : -1;
+  // Sizing by risk applies to opening or adding; against an open position, size by leverage.
+  const riskMode = mode === "risk" && (!pos || Math.sign(pos.size) === dirSign);
+
+  // Candles and the liquidation map feed the stop (volatility, clusters) and the noise check.
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [liq, setLiq] = useState<LiqMapData | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      api.candles(symbol).then((r) => alive && setCandles(r.candles)).catch(() => undefined);
+      api.liqmap(symbol).then((d) => alive && setLiq(d)).catch(() => undefined);
+    };
+    load();
+    const id = setInterval(load, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [symbol]);
+  const liqPoints = (liq?.positions ?? []).map((x) => ({ long: x.long, valueUsd: x.valueUsd, liqUsd: x.liqUsd }));
+  const [manual, setManual] = useState<string | null>(null);
+  const typedStop = manual === null ? null : Number(manual);
+
+  // Risk mode: the stop comes from the market (no cap: the size keeps it inside the mandate).
+  const marketStop = riskMode && p > 0 ? suggestStop({ long: dirSign > 0, markUsd: p, candles, liquidations: liqPoints, capUsd: null }) : null;
+  const riskStop =
+    marketStop && typedStop !== null && typedStop > 0
+      ? clampStop(typedStop, { long: dirSign > 0, markUsd: p, capUsd: null }).priceUsd
+      : (marketStop?.priceUsd ?? null);
+  const riskWanted =
+    riskTyped !== null && Number(riskTyped) > 0 ? Number(riskTyped) : riskPct === "max" ? free : (equity * riskPct) / 100;
+  // Adding to this market moves its stop: its committed risk is recounted at the new stop.
+  const ownCommitted = pos?.stop ? Math.abs(pos.size) * Math.abs(p - pos.stop.triggerUsd) : pos ? budget : 0;
+  const existingRisk = pos && riskStop ? Math.abs(pos.size) * Math.abs(p - riskStop) : 0;
+  const freeForOrder = Math.max(0, budget - (committed - ownCommitted) - existingRisk);
+  const signedNow0 = pos ? Math.sign(pos.size) * pos.valueUsd : 0;
+  const maxNotional = Math.max(0, (m.active.maxLeverageX100 / 100) * equity - (s.notionalUsd - Math.abs(signedNow0)) - Math.abs(signedNow0));
+  const sized =
+    riskMode && riskStop
+      ? sizeFromRisk({
+          riskUsd: riskWanted,
+          entryUsd: p,
+          stopUsd: riskStop,
+          feeRate: market.takerFeeMicro / 1e6,
+          budgetUsd: freeForOrder * 0.97,
+          maxNotionalUsd: maxNotional * 0.995,
+        })
+      : null;
+  const notional = riskMode ? (sized?.notionalUsd ?? 0) : Math.max(0, multiple * equity);
 
   // Projection with the program's rule: leverage = Σ |position value| / equity.
-  const pos = s.positions.find((x) => x.market.symbol === symbol);
   const signedNow = pos ? Math.sign(pos.size) * pos.valueUsd : 0;
   const signedAfter = signedNow + (side === Side.Bid ? notional : -notional);
   const otherNotional = s.notionalUsd - Math.abs(signedNow);
@@ -47,7 +115,6 @@ export function Ticket({
   const increases = Math.abs(signedAfter) > Math.abs(signedNow);
   const fee = (notional * market.takerFeeMicro) / 1e6;
   const allowed = m.active.markets.includes(market.assetId);
-  const today = Math.floor(tilt.now / cfg.daySecs);
   const locked =
     m.dayIndex === today && s.dayLossBps >= m.active.maxDailyLossBps;
 
@@ -68,7 +135,7 @@ export function Ticket({
   const [pv, setPv] = useState<{ key: string; data: Preview } | null>(null);
   const previewRef = useRef(tilt.preview);
   previewRef.current = tilt.preview;
-  const key = `${symbol}|${side}|${multiple}|${Math.round(equity)}|${Math.round(s.notionalUsd)}|${m.dayIndex}|${p.toFixed(2)}|${m.active.maxLeverageX100}|${m.active.maxDailyLossBps}`;
+  const key = `${symbol}|${side}|${Math.round(notional)}|${Math.round(equity)}|${Math.round(s.notionalUsd)}|${m.dayIndex}|${p.toFixed(2)}|${m.active.maxLeverageX100}|${m.active.maxDailyLossBps}`;
   useEffect(() => {
     let alive = true;
     const id = setTimeout(async () => {
@@ -92,42 +159,19 @@ export function Ticket({
   const projected = v && v.ok ? (v.liquidationUsd ?? null) : null;
 
   // ---- the stop that comes with the order ----
-  const [candles, setCandles] = useState<Candle[]>([]);
-  const [liq, setLiq] = useState<LiqMapData | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const load = () => {
-      api.candles(symbol).then((r) => alive && setCandles(r.candles)).catch(() => undefined);
-      api.liqmap(symbol).then((d) => alive && setLiq(d)).catch(() => undefined);
-    };
-    load();
-    const id = setInterval(load, 30_000);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, [symbol]);
   const [autoStop, setAutoStop] = useState(true);
   const [trailing, setTrailing] = useState(true);
-  const [manual, setManual] = useState<string | null>(null);
   const sizeNow = pos?.size ?? 0;
   const sizeAfter = p > 0 ? sizeNow + (side === Side.Bid ? 1 : -1) * (notional / p) : 0;
   const longAfter = sizeAfter > 0;
   const opensOrAdds = increases && Math.abs(sizeAfter) > 1e-9;
-  const base = m.dayIndex === today ? Number(m.dayStartEquity + m.dayNetFlows) / 1e6 : equity;
   const costs = fee + (q?.slippageBps ? (notional * q.slippageBps) / 10_000 : 0) + (cfg.flightBuilder ? (notional * cfg.flightBuilder.feeBps) / 10_000 : 0);
   const capRaw = capAfterOrder({ baseUsd: base, equityAfterUsd: equity - costs, maxDailyLossBps: m.active.maxDailyLossBps, sizeAfter, markUsd: p });
   // A hair inside our estimate, so the program's own cap (computed after the fill) accepts it.
   const cap = capRaw === null ? null : capRaw * (longAfter ? 1.0015 : 0.9985);
   const suggestion =
     opensOrAdds && p > 0
-      ? suggestStop({
-          long: longAfter,
-          markUsd: p,
-          candles,
-          liquidations: (liq?.positions ?? []).map((x) => ({ long: x.long, valueUsd: x.valueUsd, liqUsd: x.liqUsd })),
-          capUsd: cap,
-        })
+      ? suggestStop({ long: longAfter, markUsd: p, candles, liquidations: liqPoints, capUsd: cap })
       : null;
   useEffect(() => {
     if (draggedStop) setManual(draggedStop.price.toFixed(draggedStop.price >= 1000 ? 0 : 2));
@@ -168,6 +212,15 @@ export function Ticket({
             ? `your mandate's limit. ${usd(suggestion.clusterBeyondMandate.valueUsd, 0)} of liquidations sit at ${price(suggestion.clusterBeyondMandate.liqUsd)}, past it: a smaller size would let the stop go beyond them`
             : "your mandate's daily loss limit (a stop can be tighter, never looser)";
   const planned = plan?.priceUsd ?? null;
+  // Measured on the price history, not guessed: how often a stop this close got hit within 1 h.
+  const distFrac = stopPrice && p > 0 ? Math.abs(p - stopPrice) / p : 0;
+  const atrMult = suggestion?.atrUsd && stopPrice ? Math.abs(p - stopPrice) / suggestion.atrUsd : null;
+  const distKey = distFrac.toFixed(4);
+  const noise = useMemo(
+    () => (distFrac > 0 ? noiseRate(candles, { long: longAfter, distFrac, horizonMin: 60 }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [candles, distKey, longAfter],
+  );
   const near = p * 0.0005;
   const rangeMin = longAfter ? (cap ?? p * 0.85) : p + near;
   const rangeMax = longAfter ? p - near : (cap ?? p * 1.15);
@@ -179,15 +232,59 @@ export function Ticket({
     [projected, planned, rMin, rMax, onProjected],
   );
 
-  const label = `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`;
+  const label = riskMode
+    ? `${side === Side.Bid ? "Long" : "Short"} ${symbol} · ${usd(sized?.riskUsd ?? 0, 0)} at risk`
+    : `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`;
   const busy = tilt.busy === `order-${symbol}`;
+
+  // Pro mode shortcuts: B / S pick the side, Enter sends, Shift+X closes everything.
+  const send = () => tilt.actions.order(symbol, side, notional, label, opensOrAdds ? plan : null);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const canSend = !tilt.busy && p > 0 && equity > 0 && notional > 0;
+  const canSendRef = useRef(canSend);
+  canSendRef.current = canSend;
+  useEffect(() => {
+    if (!pro) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!typing && (e.key === "b" || e.key === "B")) setSide(Side.Bid);
+      else if (!typing && (e.key === "s" || e.key === "S")) setSide(Side.Ask);
+      else if (e.key === "X" && e.shiftKey && !typing) tilt.actions.closeAll();
+      else if (e.key === "Enter" && canSendRef.current && (!typing || el?.closest(".ticket"))) {
+        e.preventDefault();
+        sendRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pro]);
 
   return (
     <>
       <section className="card ticket">
         <div className="card-head">
-          <h2>Market order · {symbol}-PERP</h2>
+          <h2>{symbol}-PERP</h2>
           <span className="muted small">through the Tilt program</span>
+        </div>
+        <div className="budget">
+          <div className="budget-head">
+            <span>Risk left today</span>
+            <span className="budget-num">
+              {usd(free)} <span className="muted">/ {usd(budgetTotal, 0)}</span>
+            </span>
+          </div>
+          <LimitBar value={budgetTotal - free} max={budgetTotal} label="Today's loss limit used or committed at your stops" />
+          {committed > 0 ? (
+            <div className="small muted">
+              {committed >= budget && s.positions.some((x) => !x.stop)
+                ? "A position without a stop can use the whole day's limit."
+                : `${usd(committed)} committed at your stops${budget < budgetTotal ? `, ${usd(budgetTotal - budget)} already lost today` : ""}.`}
+            </div>
+          ) : null}
         </div>
         {!m.active.markets.includes(market.assetId) ? (
           <div className="banner warn small">{symbol}-PERP is not in your mandate: the program refuses new risk on it.</div>
@@ -206,20 +303,82 @@ export function Ticket({
             Short
           </button>
         </div>
-        <div className="field">
-          <span>Size (multiple of your equity)</span>
-          <div className="chips">
-            {MULTIPLES.map((x) => (
-              <button
-                key={x}
-                className={`chip ${x === multiple ? "on" : ""}`}
-                onClick={() => setMultiple(x)}
-              >
-                {x}x
-              </button>
-            ))}
+        <div className="size-mode">
+          <span className="muted small">Size by</span>
+          <div className="mini-seg" role="tablist">
+            <button className={mode === "risk" ? "on" : ""} onClick={() => setMode("risk")}>
+              Risk
+            </button>
+            <button className={mode === "leverage" ? "on" : ""} onClick={() => setMode("leverage")}>
+              Leverage
+            </button>
           </div>
         </div>
+        {riskMode ? (
+          <div className="field">
+            <span>If the stop is hit, I lose</span>
+            <div className="risk-row">
+              <input
+                className="stop-input"
+                inputMode="decimal"
+                aria-label="Risk in dollars"
+                value={riskTyped ?? riskWanted.toFixed(2)}
+                onChange={(e) => setRiskTyped(e.target.value)}
+                onBlur={() => riskTyped !== null && !(Number(riskTyped) > 0) && setRiskTyped(null)}
+              />
+              <div className="chips">
+                {RISK_PCTS.map((x) => (
+                  <button
+                    key={x}
+                    className={`chip ${riskTyped === null && riskPct === x ? "on" : ""}`}
+                    onClick={() => {
+                      setRiskPct(x);
+                      setRiskTyped(null);
+                    }}
+                  >
+                    {x}%
+                  </button>
+                ))}
+                <button
+                  className={`chip ${riskTyped === null && riskPct === "max" ? "on" : ""}`}
+                  onClick={() => {
+                    setRiskPct("max");
+                    setRiskTyped(null);
+                  }}
+                >
+                  Max
+                </button>
+              </div>
+            </div>
+            <div className="sized">
+              <span className="sized-main">
+                {usd(notional, 0)} <span className="muted">≈ {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol}</span>
+              </span>
+              <span className="sized-lev">{lev(levAfter)}</span>
+            </div>
+            {sized?.cappedBy ? (
+              <div className="small warn-text">
+                {sized.cappedBy === "budget"
+                  ? `Held to ${usd(sized.riskUsd)} at risk: that is what is left of today's loss limit.`
+                  : `Held at your mandate's ${lev(m.active.maxLeverageX100)}: ${usd(sized.riskUsd)} at risk.`}
+              </div>
+            ) : (
+              <div className="small muted explain">The stop is set by the market; the size makes a stop-out cost what you chose.</div>
+            )}
+          </div>
+        ) : (
+          <div className="field">
+            <span>Size (multiple of your equity)</span>
+            <div className="chips">
+              {MULTIPLES.map((x) => (
+                <button key={x} className={`chip ${x === multiple ? "on" : ""}`} onClick={() => setMultiple(x)}>
+                  {x}x
+                </button>
+              ))}
+            </div>
+            {mode === "risk" ? <div className="small muted">You hold the other side: this order reduces your position.</div> : null}
+          </div>
+        )}
 
         {opensOrAdds ? (
           <div className="stop-box">
@@ -261,6 +420,13 @@ export function Ticket({
                   ) : null}
                 </div>
                 <div className={`small ${stopNote ? "warn-text" : "muted"}`}>{stopNote ?? `Why here: ${stopWhy}`}</div>
+                {atrMult !== null && atrMult < 1 ? (
+                  <div className="small warn-text noise">
+                    Inside the noise: {atrMult.toFixed(1)} × the 15-min volatility.
+                    {noise ? ` Over the last ${Math.round(noise.hours)} h, the price moved that far against a ${longAfter ? "long" : "short"} within 1 h ${Math.round(noise.rate * 100)}% of the time.` : ""}
+                    {mode === "leverage" ? " Size by risk to keep a wider stop with a smaller size." : ""}
+                  </div>
+                ) : null}
               </>
             ) : null}
             {!autoStop ? <div className="small muted">No stop: only your mandate's daily lock protects this position.</div> : null}
@@ -270,7 +436,7 @@ export function Ticket({
         <div className="before">
           <h3>Before you click</h3>
           <ul>
-            <li>
+            <li className="detail">
               Size: <strong>{usd(notional, 0)}</strong> ≈{" "}
               {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol},
               limit price {price(p * (side === Side.Bid ? 1.01 : 0.99))} (1%)
@@ -319,11 +485,11 @@ export function Ticket({
               )}
             </li>
             {cfg.flightBuilder ? (
-              <li>
+              <li className="detail">
                 Tilt fee: {cfg.flightBuilder.feeBps} bp ≈ {usd((notional * cfg.flightBuilder.feeBps) / 10_000)}, charged by Phoenix Flight
               </li>
             ) : null}
-            <li>
+            <li className="detail">
               Funding {symbol}:{" "}
               {f ? (
                 `${pctSigned(f.currentPct)} now, ${pctSigned(f.projected1hPct)} projected over 1 h`
@@ -398,11 +564,16 @@ export function Ticket({
 
         <button
           className={`primary big ${side === Side.Bid ? "long" : "short"}`}
-          disabled={!!tilt.busy || !p || equity <= 0}
-          onClick={() => tilt.actions.order(symbol, side, notional, label, opensOrAdds ? plan : null)}
+          disabled={!!tilt.busy || !p || equity <= 0 || notional <= 0}
+          onClick={send}
         >
           {busy ? "Sending…" : label}
         </button>
+        {pro ? (
+          <div className="keys small muted">
+            <kbd>B</kbd> long <kbd>S</kbd> short <kbd>Enter</kbd> send <kbd>Shift</kbd>+<kbd>X</kbd> close all
+          </div>
+        ) : null}
       </section>
 
     </>
