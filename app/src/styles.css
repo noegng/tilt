@@ -1272,3 +1272,72 @@ input[type="range"] {
 .positions .table td {
   vertical-align: top;
 }
+
+/* ---------- stop dragged on the chart ---------- */
+.stop-handle {
+  position: absolute;
+  left: 0;
+  right: 72px;
+  height: 14px;
+  z-index: 3;
+  cursor: ns-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding-left: 12px;
+}
+.stop-handle:focus-visible {
+  outline: none;
+}
+.stop-handle:focus-visible .stop-grip,
+.stop-handle:hover .stop-grip,
+.stop-handle.dragging .stop-grip {
+  background: var(--warn);
+  opacity: 1;
+}
+.stop-handle.dragging::before,
+.stop-handle:hover::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6px;
+  border-top: 2px solid var(--warn);
+  opacity: 0.9;
+}
+.stop-handle.planned.dragging::before,
+.stop-handle.planned:hover::before {
+  border-top-style: dashed;
+}
+.stop-grip {
+  position: relative;
+  width: 28px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--warn);
+  opacity: 0.55;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.stop-drag-hint,
+.stop-drag-label {
+  position: relative;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 14px;
+  padding: 0 6px;
+  border-radius: 4px;
+}
+.stop-drag-hint {
+  color: var(--warn);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.stop-handle:hover .stop-drag-hint {
+  opacity: 1;
+}
+.stop-drag-label {
+  background: var(--warn);
+  color: #1a1408;
+}

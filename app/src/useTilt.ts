@@ -87,7 +87,11 @@ export function useTilt() {
   const [health, setHealth] = useState<Health | null>(null);
   const [journal, setJournal] = useState<JournalEntry[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  // The program reads the validator's clock, which drifts from the wall clock (on the
+  // throttled demo validator it runs slow). Day boundaries and lock times use chain time.
+  const skew = useRef(0);
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const chainClock = useCallback((chainUnix: number) => clock(chainUnix - skew.current), []);
   const refreshing = useRef(false);
 
   // Same-origin /rpc: the page's host proxies it (Caddy on the VPS, rewrites on Vercel).
@@ -135,7 +139,16 @@ export function useTilt() {
     if (!rpc || !cfg || !accts || refreshing.current) return;
     refreshing.current = true;
     try {
-      const [h, s] = await Promise.all([api.health().catch(() => null), readAccount(rpc, cfg, accts.t, accts.ownerUsdc)]);
+      try {
+        const slot = await rpc.getSlot({ commitment: "confirmed" }).send();
+        const bt = await rpc.getBlockTime(slot).send();
+        if (bt) skew.current = Number(bt) - Date.now() / 1000;
+      } catch {
+        /* keep the last known skew */
+      }
+      const chainNow = Date.now() / 1000 + skew.current;
+      setNow(chainNow);
+      const [h, s] = await Promise.all([api.health().catch(() => null), readAccount(rpc, cfg, accts.t, accts.ownerUsdc, chainNow)]);
       if (h) setHealth(h);
       // A position that had a stop and is gone, without the trader closing it: the stop fired.
       const before = prevSnap.current;
@@ -163,7 +176,7 @@ export function useTilt() {
   useEffect(() => {
     refresh();
     const id = setInterval(refresh, 3_000);
-    const tick = setInterval(() => setNow(Date.now() / 1000), 1_000);
+    const tick = setInterval(() => setNow(Date.now() / 1000 + skew.current), 1_000);
     return () => {
       clearInterval(id);
       clearInterval(tick);
@@ -213,7 +226,7 @@ export function useTilt() {
         log({ kind: "ok", title: okTitle, detail: okDetail, signature: r.signature });
         return;
       }
-      const why = explainFailure(r.logs, { formatTime: clock });
+      const why = explainFailure(r.logs, { formatTime: chainClock });
       log({
         kind: why.by === "unknown" && !r.landed ? "error" : "refused",
         title: why.title,
@@ -292,18 +305,28 @@ export function useTilt() {
     run(`stop-${pos.market.symbol}`, async () => {
       if (!cfg || !wallet || !accts) return;
       const m = pos.market;
-      const ticks = plan ? stopTicks(m, plan.priceUsd, pos.size > 0) : 0n;
-      const r = await send([
-        setComputeUnitLimitIx(400_000),
-        setStopIx(wallet, accts.t, cfg.env, { orderbook: m.orderbook, spline: m.spline }, {
-          triggerTicks: ticks,
-          trailBps: plan?.trailBps ?? 0,
-          reason: plan?.reason ?? StopReason.Manual,
-        }),
-      ], true);
+      const long = pos.size > 0;
+      const sendStop = (ticks: bigint) =>
+        send([
+          setComputeUnitLimitIx(400_000),
+          setStopIx(wallet, accts.t, cfg.env, { orderbook: m.orderbook, spline: m.spline }, {
+            triggerTicks: ticks,
+            trailBps: plan?.trailBps ?? 0,
+            reason: plan?.reason ?? StopReason.Manual,
+          }),
+        ], true);
+      let r = await sendStop(plan ? stopTicks(m, plan.priceUsd, long) : 0n);
+      let placedUsd = plan?.priceUsd ?? 0;
+      // Asked a hair past the mandate's limit (our estimate vs the program's): take the program's own limit.
+      const refused = !r.ok && plan ? parseTiltEvents(r.logs).find((e) => e.kind === "REFUSED" && e.fields.code === "6010") : undefined;
+      if (refused?.fields.cap) {
+        const cap = BigInt(refused.fields.cap) + (long ? 1n : -1n);
+        r = await sendStop(cap);
+        placedUsd = ticksToPrice(m, cap);
+      }
       report(
         r,
-        plan ? `${m.symbol} stop moved to ${usd(plan.priceUsd)}` : `${m.symbol} stop removed`,
+        plan ? `${m.symbol} stop moved to ${usd(placedUsd)}${refused ? " (your mandate's limit)" : ""}` : `${m.symbol} stop removed`,
         plan ? "A stop can be anywhere between the price and your mandate's limit." : "Your mandate still blocks new risk past the daily loss limit.",
       );
     });
@@ -373,9 +396,9 @@ export function useTilt() {
       log({
         kind: "ok",
         signature: r.signature,
-        title: pending ? `Loosening scheduled for ${clock(m.pendingEffectiveAt)}` : "Limits tightened: effective now",
+        title: pending ? `Loosening scheduled for ${chainClock(m.pendingEffectiveAt)}` : "Limits tightened: effective now",
         detail: pending
-          ? `Tightening applies now; loosening waits ${Math.round((m.pendingEffectiveAt - Date.now() / 1000) / 60)} min. Ulysses and the mast.`
+          ? `Tightening applies now; loosening waits ${Math.round((m.pendingEffectiveAt - Date.now() / 1000 - skew.current) / 60)} min. Ulysses and the mast.`
           : `Max leverage ${lev(m.active.maxLeverageX100)}, max loss ${pctBps(m.active.maxDailyLossBps)}.`,
       });
     });
@@ -437,6 +460,7 @@ export function useTilt() {
     journal,
     busy,
     now,
+    chainClock,
     priceOf,
     preview,
     actions: { onboard, order, close, closeAll, setStop, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },

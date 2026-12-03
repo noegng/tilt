@@ -20,6 +20,9 @@ const SHORT = "#e07b39";
 const STEP_PCT = 0.5;
 const RANGE_PCT = 30;
 
+/** A stop line the trader can drag; the price is clamped to [min, max] and sent on release. */
+export type DraggableStop = { price: number; min: number; max: number; onDrop: (price: number) => void };
+
 export type ChartLevels = {
   /** your current liquidation price on this market */
   mine: number | null;
@@ -37,7 +40,17 @@ export type ChartLevels = {
  * Hyperliquid), with your mandate drawn on the price axis and every other Phoenix
  * trader's liquidation stacked at the price where it happens.
  */
-export function PriceChart({ symbol, live, levels }: { symbol: string; live: number; levels: ChartLevels }) {
+export function PriceChart({
+  symbol,
+  live,
+  levels,
+  drag = {},
+}: {
+  symbol: string;
+  live: number;
+  levels: ChartLevels;
+  drag?: { stop?: DraggableStop | null; planned?: DraggableStop | null };
+}) {
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -209,9 +222,16 @@ export function PriceChart({ symbol, live, levels }: { symbol: string; live: num
     }
   }
 
+  const handles = (["stop", "planned"] as const)
+    .map((k) => ({ k, d: drag[k] }))
+    .filter((h): h is { k: "stop" | "planned"; d: DraggableStop } => !!h.d);
+
   return (
     <div className="chart">
       <div className="chart-box" ref={box}>
+        {s && box.current
+          ? handles.map(({ k, d }) => <StopHandle key={k} kind={k} d={d} series={s} box={box.current!} live={live} />)
+          : null}
         <div className="liq-layer" aria-hidden="true">
           {bars.map((b) => (
             <div key={b.top} className="liq-bar" title={b.label} style={{ top: b.top, height: b.h, width: b.w, background: b.long ? LONG : SHORT }} />
@@ -245,6 +265,98 @@ export function PriceChart({ symbol, live, levels }: { symbol: string; live: num
           </span>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * A grab bar over a stop line. Drag it up or down: the price follows the pointer within
+ * the allowed range (between the price and your mandate's limit); release to apply.
+ */
+function StopHandle({
+  kind,
+  d,
+  series,
+  box,
+  live,
+}: {
+  kind: "stop" | "planned";
+  d: DraggableStop;
+  series: ISeriesApi<"Candlestick">;
+  box: HTMLDivElement;
+  live: number;
+}) {
+  const [dragging, setDragging] = useState<number | null>(null);
+  // After a release, show the new level until the chain catches up (or 20 s).
+  const [sent, setSent] = useState<{ price: number; from: number } | null>(null);
+  useEffect(() => {
+    if (sent && Math.abs(d.price - sent.price) / sent.price < 0.0005) setSent(null);
+  }, [d.price, sent]);
+  useEffect(() => {
+    if (!sent) return;
+    const t = setTimeout(() => setSent(null), 20_000);
+    return () => clearTimeout(t);
+  }, [sent]);
+
+  const shown = dragging ?? sent?.price ?? d.price;
+  const y = series.priceToCoordinate(shown);
+  const height = box.clientHeight - 28;
+  if (y === null || y < 0 || y > height) return null;
+  const clamp = (p: number) => Math.min(d.max, Math.max(d.min, p));
+  const priceAt = (clientY: number) => {
+    const p = series.coordinateToPrice(clientY - box.getBoundingClientRect().top);
+    return p === null ? null : clamp(p);
+  };
+  const dist = live > 0 ? ((shown - live) / live) * 100 : 0;
+  const decimals = shown >= 1000 ? 0 : 2;
+  return (
+    <div
+      className={`stop-handle ${dragging !== null ? "dragging" : ""} ${kind}`}
+      style={{ top: y - 7 }}
+      role="slider"
+      aria-label={kind === "stop" ? "Drag your stop" : "Drag the stop of this order"}
+      aria-valuenow={Number(shown.toFixed(decimals))}
+      aria-valuemin={Number(d.min.toFixed(decimals))}
+      aria-valuemax={Number(d.max.toFixed(decimals))}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDragging(clamp(shown));
+      }}
+      onPointerMove={(e) => {
+        if (dragging === null) return;
+        const p = priceAt(e.clientY);
+        if (p !== null) setDragging(p);
+      }}
+      onPointerUp={() => {
+        if (dragging === null) return;
+        const p = dragging;
+        setDragging(null);
+        if (Math.abs(p - d.price) / d.price > 0.0002) {
+          setSent({ price: p, from: d.price });
+          d.onDrop(p);
+        }
+      }}
+      onPointerCancel={() => setDragging(null)}
+      onKeyDown={(e) => {
+        const step = (e.shiftKey ? 0.005 : 0.001) * shown;
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          const p = clamp(shown + (e.key === "ArrowUp" ? step : -step));
+          setSent({ price: p, from: d.price });
+          d.onDrop(p);
+        }
+      }}
+    >
+      <span className="stop-grip" aria-hidden="true" />
+      {dragging !== null || sent ? (
+        <span className="stop-drag-label">
+          {price(shown)} · {dist.toFixed(2)}%{dragging === null ? (kind === "stop" ? " · sending…" : "") : ""}
+        </span>
+      ) : (
+        <span className="stop-drag-hint">drag</span>
+      )}
     </div>
   );
 }

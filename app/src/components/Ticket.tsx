@@ -8,9 +8,25 @@ import type { LiqMap as LiqMapData } from "@tilt/client";
 
 const MULTIPLES = [1, 3, 5, 10, 20];
 
-export type TicketPreview = { liqUsd: number | null; stopUsd: number | null };
+export type TicketPreview = {
+  liqUsd: number | null;
+  stopUsd: number | null;
+  /** where a dragged stop may go: between these two prices */
+  stopRange: { min: number; max: number } | null;
+};
 
-export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: string; onProjected: (p: TicketPreview) => void }) {
+export function Ticket({
+  tilt,
+  symbol,
+  onProjected,
+  draggedStop,
+}: {
+  tilt: Tilt;
+  symbol: string;
+  onProjected: (p: TicketPreview) => void;
+  /** a stop price dragged on the chart (n changes on each drag) */
+  draggedStop?: { price: number; n: number } | null;
+}) {
   const cfg = tilt.cfg!;
   const s = tilt.snap!;
   const m = s.mandate!;
@@ -113,6 +129,9 @@ export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: stri
           capUsd: cap,
         })
       : null;
+  useEffect(() => {
+    if (draggedStop) setManual(draggedStop.price.toFixed(draggedStop.price >= 1000 ? 0 : 2));
+  }, [draggedStop]);
   const manualN = manual === null ? null : Number(manual);
   const stopPrice = manualN ?? suggestion?.priceUsd ?? null;
   const stopProblem =
@@ -143,7 +162,16 @@ export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: stri
           ? `just before ${usd(suggestion.cluster.valueUsd, 0)} of ${longAfter ? "long" : "short"} liquidations at ${price(suggestion.cluster.liqUsd)}`
           : "your mandate's daily loss limit (a stop can be tighter, never looser)";
   const planned = plan?.priceUsd ?? null;
-  useEffect(() => onProjected({ liqUsd: projected, stopUsd: planned }), [projected, planned, onProjected]);
+  const near = p * 0.0005;
+  const rangeMin = longAfter ? (cap ?? p * 0.85) : p + near;
+  const rangeMax = longAfter ? p - near : (cap ?? p * 1.15);
+  const stopRange = suggestion && autoStop && rangeMin < rangeMax ? { min: rangeMin, max: rangeMax } : null;
+  const rMin = stopRange?.min ?? null;
+  const rMax = stopRange?.max ?? null;
+  useEffect(
+    () => onProjected({ liqUsd: projected, stopUsd: planned, stopRange: rMin !== null && rMax !== null ? { min: rMin, max: rMax } : null }),
+    [projected, planned, rMin, rMax, onProjected],
+  );
 
   const label = `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`;
   const busy = tilt.busy === `order-${symbol}`;

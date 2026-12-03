@@ -1,4 +1,4 @@
-import { lockPriceUsd } from "@tilt/client";
+import { StopReason, lockPriceUsd } from "@tilt/client";
 import { useCallback, useEffect, useState } from "react";
 import { AccountCard, Positions } from "./components/Account.tsx";
 import { DemoPanel } from "./components/DemoPanel.tsx";
@@ -22,12 +22,24 @@ export function App() {
   const [symbol, setSymbol] = useState("SOL");
   const [projected, setProjected] = useState<number | null>(null);
   const [plannedStop, setPlannedStop] = useState<number | null>(null);
+  const [plannedRange, setPlannedRange] = useState<{ min: number; max: number } | null>(null);
+  const [draggedStop, setDraggedStop] = useState<{ price: number; n: number } | null>(null);
+  useEffect(() => setDraggedStop(null), [symbol]);
   const onProjected = useCallback((x: TicketPreview) => {
     setProjected(x.liqUsd);
     setPlannedStop(x.stopUsd);
+    setPlannedRange(x.stopRange);
   }, []);
   const pos = tilt.snap?.positions.find((x) => x.market.symbol === symbol) ?? null;
   const lock = tilt.snap?.mandate && tilt.cfg ? lockPriceUsd(tilt.snap, pos, tilt.now, tilt.cfg.daySecs) : null;
+  // Your stop can be dragged between the price and the mandate's limit (a hair inside it).
+  const live = tilt.priceOf(symbol) || pos?.markUsd || 0;
+  const stopDrag =
+    pos?.stop && live > 0 && !tilt.busy
+      ? pos.size > 0
+        ? { price: pos.stop.triggerUsd, min: lock ? lock * 1.003 : live * 0.85, max: live * 0.9995 }
+        : { price: pos.stop.triggerUsd, min: live * 1.0005, max: lock ? lock * 0.997 : live * 1.15 }
+      : null;
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
 
   return (
@@ -68,12 +80,30 @@ export function App() {
                   symbol={symbol}
                   live={tilt.priceOf(symbol)}
                   levels={{ mine: pos?.liquidationUsd ?? null, projected, lock, stop: pos?.stop?.triggerUsd ?? null, plannedStop }}
+                  drag={{
+                    stop:
+                      stopDrag && pos && stopDrag.min < stopDrag.max
+                        ? {
+                            ...stopDrag,
+                            onDrop: (p) =>
+                              tilt.actions.setStop(pos, {
+                                priceUsd: p,
+                                trailBps: pos.stop?.trailBps ? Math.max(10, Math.round((Math.abs(live - p) / live) * 10_000)) : 0,
+                                reason: StopReason.Manual,
+                              }),
+                          }
+                        : null,
+                    planned:
+                      plannedStop && plannedRange && (!pos?.stop || Math.abs(plannedStop - pos.stop.triggerUsd) / plannedStop > 0.001)
+                        ? { price: plannedStop, ...plannedRange, onDrop: (p) => setDraggedStop((d) => ({ price: p, n: (d?.n ?? 0) + 1 })) }
+                        : null,
+                  }}
                 />
               </section>
               <Positions tilt={tilt} />
             </div>
             <div className="col side-col">
-              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} />
+              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} />
               <MandateCard tilt={tilt} />
               <AccountCard tilt={tilt} />
               <Journal tilt={tilt} />

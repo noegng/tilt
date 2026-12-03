@@ -42,7 +42,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
       {locked ? (
         <div className="banner bad">
           Today's loss {pctBps(s.dayLossBps)} ≥ {pctBps(m.active.maxDailyLossBps)}. New risk refused until{" "}
-          <strong>{clock(reopen)}</strong> ({countdown(reopen - tilt.now)}). Closing and withdrawing are still allowed.
+          <strong>{tilt.chainClock(reopen)}</strong> ({countdown(reopen - tilt.now)}). Closing and withdrawing are still allowed.
         </div>
       ) : null}
 
@@ -67,7 +67,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
       {pending ? (
         <div className="banner warn">
           Pending loosening: leverage {lev(m.pending.maxLeverageX100)}, loss {pctBps(m.pending.maxDailyLossBps)}, markets{" "}
-          {names(m.pending.markets)}, effective at <strong>{clock(m.pendingEffectiveAt)}</strong> ({countdown(m.pendingEffectiveAt - tilt.now)}).
+          {names(m.pending.markets)}, effective at <strong>{tilt.chainClock(m.pendingEffectiveAt)}</strong> ({countdown(m.pendingEffectiveAt - tilt.now)}).
         </div>
       ) : null}
 
