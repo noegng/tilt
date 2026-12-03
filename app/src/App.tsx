@@ -91,7 +91,15 @@ export function App() {
                 <PriceChart
                   symbol={symbol}
                   live={tilt.priceOf(symbol)}
-                  levels={{ mine: pos?.liquidationUsd ?? null, projected, lock, stop: pos?.stop?.triggerUsd ?? null, plannedStop }}
+                  levels={{
+                    mine: pos?.liquidationUsd ?? null,
+                    projected,
+                    lock,
+                    stop: pos?.stop?.triggerUsd ?? null,
+                    plannedStop,
+                    tp: pos?.stop?.tpUsd ?? null,
+                    limits: tilt.snap.orders.filter((o) => o.market.symbol === symbol).map((o) => o.limitUsd),
+                  }}
                   drag={{
                     stop:
                       stopDrag && pos && stopDrag.min < stopDrag.max
@@ -102,6 +110,7 @@ export function App() {
                                 priceUsd: p,
                                 trailBps: pos.stop?.trailBps ? Math.max(10, Math.round((Math.abs(live - p) / live) * 10_000)) : 0,
                                 reason: StopReason.Manual,
+                                // keep the 1R activation only while it still fits (the hook checks)
                               }),
                           }
                         : null,

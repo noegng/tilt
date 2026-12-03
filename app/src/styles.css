@@ -1466,3 +1466,46 @@ kbd {
   font-size: 12px;
   color: var(--bad);
 }
+
+/* take-profit row in the stop box */
+.tp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.tp-row .chips {
+  gap: 4px;
+}
+
+/* limit orders kept by Tilt, under the positions */
+.orders {
+  margin-top: 16px;
+}
+.orders h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* the record, read on-chain */
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.stats .kpis strong.small {
+  font-size: 13px;
+}
+.saved {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--raised);
+  border-left: 2px solid var(--accent);
+}

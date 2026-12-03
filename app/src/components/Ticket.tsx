@@ -1,4 +1,4 @@
-import { Side, StopReason, capAfterOrder, clampStop, dayBudget, noiseRate, sizeFromRisk, suggestStop } from "@tilt/client";
+import { Side, StopReason, atR, capAfterOrder, clampStop, dayBudget, noiseRate, sizeFromRisk, suggestStop } from "@tilt/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
@@ -9,7 +9,10 @@ import type { LiqMap as LiqMapData } from "@tilt/client";
 const MULTIPLES = [1, 3, 5, 10, 20];
 /** risk per trade, as a share of equity */
 const RISK_PCTS = [0.5, 1, 2];
+/** take-profit targets, in R (the stop distance) */
+const TP_RS = [1.5, 2, 3];
 type SizeMode = "risk" | "leverage";
+type Trail = "off" | "start" | "1r";
 
 export type TicketPreview = {
   liqUsd: number | null;
@@ -42,7 +45,17 @@ export function Ticket({
   const [riskPct, setRiskPct] = useState<number | "max">(1);
   const [riskTyped, setRiskTyped] = useState<string | null>(null);
   const market = cfg.markets.find((x) => x.symbol === symbol)!;
-  const p = tilt.priceOf(symbol);
+  const live = tilt.priceOf(symbol);
+  // Market: the order fills now at the price. Limit: it waits in Tilt for the price to reach
+  // the limit; sizing, stop and target are computed from the limit.
+  const [kind, setKind] = useState<"market" | "limit">("market");
+  const [limitTyped, setLimitTyped] = useState<string | null>(null);
+  useEffect(() => setLimitTyped(null), [symbol]);
+  const limitN = limitTyped !== null && Number(limitTyped) > 0 ? Number(limitTyped) : null;
+  const isLimit = kind === "limit";
+  const defaultLimit = live > 0 ? live * (side === Side.Bid ? 0.995 : 1.005) : 0;
+  const limitPrice = isLimit ? (limitN ?? defaultLimit) : 0;
+  const p = isLimit ? limitPrice : live;
   const equity = s.equityUsd;
   const pos = s.positions.find((x) => x.market.symbol === symbol);
   const today = Math.floor(tilt.now / cfg.daySecs);
@@ -117,6 +130,7 @@ export function Ticket({
   const allowed = m.active.markets.includes(market.assetId);
   const locked =
     m.dayIndex === today && s.dayLossBps >= m.active.maxDailyLossBps;
+  const coolingUntil = m.cooldownUntil > tilt.now && increases ? m.cooldownUntil : 0;
 
   const warnings: string[] = [];
   if (increases && !allowed)
@@ -125,6 +139,8 @@ export function Ticket({
     warnings.push(
       `Today's loss ${pctBps(s.dayLossBps)} ≥ ${pctBps(m.active.maxDailyLossBps)}: new risk is blocked.`,
     );
+  if (coolingUntil)
+    warnings.push(`Cooling off after losing trades: new risk waits until ${tilt.chainClock(coolingUntil)}.`);
   if (increases && levAfter > m.active.maxLeverageX100)
     warnings.push(
       `Leverage after the order ≈ ${lev(levAfter)} > ${lev(m.active.maxLeverageX100)} allowed.`,
@@ -160,7 +176,9 @@ export function Ticket({
 
   // ---- the stop that comes with the order ----
   const [autoStop, setAutoStop] = useState(true);
-  const [trailing, setTrailing] = useState(true);
+  const [trail, setTrail] = useState<Trail>("1r");
+  const [tpR, setTpR] = useState<number | null>(2);
+  const [tpHalf, setTpHalf] = useState(false);
   const sizeNow = pos?.size ?? 0;
   const sizeAfter = p > 0 ? sizeNow + (side === Side.Bid ? 1 : -1) * (notional / p) : 0;
   const longAfter = sizeAfter > 0;
@@ -190,12 +208,17 @@ export function Ticket({
         : held?.held === "price"
           ? `Held just ${longAfter ? "below" : "above"} the price, ${price(held.priceUsd)}`
           : null;
+  const tpUsd = stopPrice && tpR ? atR({ entryUsd: p, stopUsd: stopPrice }, tpR) : null;
+  const sizeOrder = p > 0 ? notional / p : 0;
   const plan: StopPlan | null =
     autoStop && suggestion && stopPrice
       ? {
           priceUsd: stopPrice,
-          trailBps: trailing ? Math.max(10, Math.round((Math.abs(p - stopPrice) / p) * 10_000)) : 0,
+          trailBps: trail !== "off" ? Math.max(10, Math.round((Math.abs(p - stopPrice) / p) * 10_000)) : 0,
           reason: manualN !== null ? StopReason.Manual : suggestion.reason,
+          tpUsd,
+          tpBps: tpHalf ? 5_000 : 10_000,
+          trailAfterR: trail === "1r",
         }
       : null;
   const stopWhy = !suggestion
@@ -232,16 +255,20 @@ export function Ticket({
     [projected, planned, rMin, rMax, onProjected],
   );
 
-  const label = riskMode
-    ? `${side === Side.Bid ? "Long" : "Short"} ${symbol} · ${usd(sized?.riskUsd ?? 0, 0)} at risk`
-    : `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`;
+  const label =
+    (riskMode
+      ? `${side === Side.Bid ? "Long" : "Short"} ${symbol} · ${usd(sized?.riskUsd ?? 0, 0)} at risk`
+      : `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`) + (isLimit ? ` · limit ${price(limitPrice)}` : "");
   const busy = tilt.busy === `order-${symbol}`;
 
   // Pro mode shortcuts: B / S pick the side, Enter sends, Shift+X closes everything.
-  const send = () => tilt.actions.order(symbol, side, notional, label, opensOrAdds ? plan : null);
+  const send = () =>
+    isLimit
+      ? tilt.actions.placeLimit(symbol, side, notional, limitPrice, label, opensOrAdds ? plan : null)
+      : tilt.actions.order(symbol, side, notional, label, opensOrAdds ? plan : null);
   const sendRef = useRef(send);
   sendRef.current = send;
-  const canSend = !tilt.busy && p > 0 && equity > 0 && notional > 0;
+  const canSend = !tilt.busy && p > 0 && equity > 0 && notional > 0 && !(coolingUntil && !isLimit);
   const canSendRef = useRef(canSend);
   canSendRef.current = canSend;
   useEffect(() => {
@@ -303,6 +330,36 @@ export function Ticket({
             Short
           </button>
         </div>
+        <div className="size-mode">
+          <span className="muted small">Order</span>
+          <div className="mini-seg" role="tablist">
+            <button className={!isLimit ? "on" : ""} onClick={() => setKind("market")}>
+              Market
+            </button>
+            <button className={isLimit ? "on" : ""} onClick={() => setKind("limit")}>
+              Limit
+            </button>
+          </div>
+        </div>
+        {isLimit ? (
+          <div className="field">
+            <span>{side === Side.Bid ? "Buy" : "Sell"} when the price reaches</span>
+            <div className="stop-line">
+              <input
+                className="stop-input"
+                inputMode="decimal"
+                aria-label="Limit price"
+                value={limitTyped ?? defaultLimit.toFixed(defaultLimit >= 1000 ? 0 : 2)}
+                onChange={(e) => setLimitTyped(e.target.value)}
+                onBlur={() => limitTyped !== null && limitN === null && setLimitTyped(null)}
+              />
+              <span className="muted small">{live > 0 ? `${pctSigned(((limitPrice - live) / live) * 100)} from ${price(live)}` : ""}</span>
+            </div>
+            <div className="small muted explain">
+              Kept by Tilt, not on the book: when the price gets there, your mandate is checked at that moment, then the order fills with its stop, or is cancelled.
+            </div>
+          </div>
+        ) : null}
         <div className="size-mode">
           <span className="muted small">Size by</span>
           <div className="mini-seg" role="tablist">
@@ -388,10 +445,17 @@ export function Ticket({
                 Stop-loss
               </label>
               {autoStop ? (
-                <label className="check muted">
-                  <input type="checkbox" checked={trailing} onChange={(e) => setTrailing(e.target.checked)} />
-                  Trailing
-                </label>
+                <div className="mini-seg" role="tablist" aria-label="Trailing">
+                  <button className={trail === "off" ? "on" : ""} onClick={() => setTrail("off")} title="The stop stays where it is">
+                    Fixed
+                  </button>
+                  <button className={trail === "start" ? "on" : ""} onClick={() => setTrail("start")} title="Follows the best price from now">
+                    Trails
+                  </button>
+                  <button className={trail === "1r" ? "on" : ""} onClick={() => setTrail("1r")} title="Fixed until +1R, then breakeven, then follows">
+                    Trails from +1R
+                  </button>
+                </div>
               ) : null}
             </div>
             {autoStop && suggestion ? (
@@ -420,6 +484,41 @@ export function Ticket({
                   ) : null}
                 </div>
                 <div className={`small ${stopNote ? "warn-text" : "muted"}`}>{stopNote ?? `Why here: ${stopWhy}`}</div>
+                {trail === "1r" && stopPrice ? (
+                  <div className="small muted">
+                    Fixed until {price(atR({ entryUsd: p, stopUsd: stopPrice }, 1))} (+1R), then moves to breakeven {price(p)} and follows.
+                  </div>
+                ) : null}
+                <div className="tp-row">
+                  <span className="small">Take-profit</span>
+                  <div className="chips">
+                    <button className={`chip ${tpR === null ? "on" : ""}`} onClick={() => setTpR(null)}>
+                      Off
+                    </button>
+                    {TP_RS.map((r) => (
+                      <button key={r} className={`chip ${tpR === r ? "on" : ""}`} onClick={() => setTpR(r)}>
+                        {r}R
+                      </button>
+                    ))}
+                  </div>
+                  {tpR ? (
+                    <div className="mini-seg" role="tablist" aria-label="Share closed at the take-profit">
+                      <button className={tpHalf ? "on" : ""} onClick={() => setTpHalf(true)}>
+                        50%
+                      </button>
+                      <button className={!tpHalf ? "on" : ""} onClick={() => setTpHalf(false)}>
+                        All
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                {tpUsd && stopPrice ? (
+                  <div className="small muted">
+                    At {price(tpUsd)}: <span className="good">+{usd(sizeOrder * Math.abs(tpUsd - p) * (tpHalf ? 0.5 : 1))}</span> on{" "}
+                    {tpHalf ? "half" : "the whole"} position, for <span className="bad">−{usd(sizeOrder * Math.abs(p - stopPrice))}</span> at the stop.
+                    {tpHalf ? " The rest keeps its stop." : ""}
+                  </div>
+                ) : null}
                 {atrMult !== null && atrMult < 1 ? (
                   <div className="small warn-text noise">
                     Inside the noise: {atrMult.toFixed(1)} × the 15-min volatility.
@@ -505,6 +604,14 @@ export function Ticket({
               </li>
             ) : null}
           </ul>
+          {isLimit ? (
+            <div className="verdict pending">
+              <div>
+                <strong>Checked when it fills.</strong> The program applies your mandate at the moment the price reaches {price(limitPrice)}:
+                day lock, cooling-off, leverage. Refused then, the order is cancelled and nothing is traded.
+              </div>
+            </div>
+          ) : (
           <div
             className={`verdict ${v ? (v.ok ? "ok" : "refused") : "pending"}`}
           >
@@ -543,6 +650,7 @@ export function Ticket({
               The real transaction, simulated on the network; nothing is sent.
             </div>
           </div>
+          )}
           {warnings.length && !v ? (
             <div className="banner warn">
               {warnings.map((w) => (
@@ -564,7 +672,7 @@ export function Ticket({
 
         <button
           className={`primary big ${side === Side.Bid ? "long" : "short"}`}
-          disabled={!!tilt.busy || !p || equity <= 0 || notional <= 0}
+          disabled={!canSend}
           onClick={send}
         >
           {busy ? "Sending…" : label}

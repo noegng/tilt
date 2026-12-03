@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CooldownField, DEFAULT_COOLDOWN } from "./CooldownField.tsx";
 import { duration } from "../lib/format.ts";
 import { ONBOARD_DEPOSIT_USDC, type Tilt } from "../useTilt.ts";
 import { LimitBar } from "./LimitBar.tsx";
@@ -125,6 +126,7 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
   const [levX, setLevX] = useState(5);
   const [lossPct, setLossPct] = useState(3);
   const [markets, setMarkets] = useState<string[]>(["SOL", "BTC"]);
+  const [cooldown, setCooldown] = useState(DEFAULT_COOLDOWN);
   const busy = tilt.busy === "onboard";
   const toggle = (s: string) => setMarkets((m) => (m.includes(s) ? m.filter((x) => x !== s) : [...m, s]));
   const demoDay = cfg.daySecs !== 86_400;
@@ -136,6 +138,7 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
       maxDailyLossBps: Math.round(lossPct * 100),
       loosenDelaySecs: cfg.daySecs,
       markets: cfg.markets.filter((m) => markets.includes(m.symbol)).map((m) => m.assetId),
+      cooldown,
     });
 
   return (
@@ -172,6 +175,7 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
             ))}
           </div>
         </div>
+        <CooldownField value={cooldown} onChange={setCooldown} />
         <p className="note">
           Loosening a rule takes effect after <strong>1 day</strong>
           {demoDay ? ` (${duration(cfg.daySecs)} here: a demo day lasts ${duration(cfg.daySecs)})` : ""}. Tightening applies at once.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type Position, StopReason, clampStop, lockPriceUsd } from "@tilt/client";
+import { type Position, StopReason, atR, clampStop, lockPriceUsd } from "@tilt/client";
 import { lev, price, qty, usd } from "../lib/format.ts";
 import { STOP_REASON_TEXT, type Tilt } from "../useTilt.ts";
 
@@ -63,9 +63,9 @@ export function Positions({ tilt }: { tilt: Tilt }) {
           </button>
         ) : null}
       </div>
-      {s.positions.length === 0 ? (
+      {s.positions.length === 0 && s.orders.length === 0 ? (
         <p className="muted">No open position. Your next order comes with its stop.</p>
-      ) : (
+      ) : s.positions.length === 0 ? null : (
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -112,7 +112,57 @@ export function Positions({ tilt }: { tilt: Tilt }) {
           </table>
         </div>
       )}
+      {s.orders.length > 0 ? <OpenOrders tilt={tilt} /> : null}
     </section>
+  );
+}
+
+function OpenOrders({ tilt }: { tilt: Tilt }) {
+  const s = tilt.snap!;
+  return (
+    <div className="orders">
+      <h3>Limit orders kept by Tilt</h3>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Market</th>
+              <th className="num">Size</th>
+              <th className="num">Limit</th>
+              <th className="num">From price</th>
+              <th>Stop · target</th>
+              <th className="num" />
+            </tr>
+          </thead>
+          <tbody>
+            {s.orders.map((o) => {
+              const live = tilt.priceOf(o.market.symbol);
+              return (
+                <tr key={`${o.index}-${o.createdAt}`}>
+                  <td>
+                    <span className={`side ${o.long ? "long" : "short"}`}>{o.long ? "Buy" : "Sell"}</span> {o.market.symbol}
+                  </td>
+                  <td className="num">{qty(o.size, o.market.baseLotDecimals)}</td>
+                  <td className="num">{price(o.limitUsd)}</td>
+                  <td className="num muted">{live ? `${(((o.limitUsd - live) / live) * 100).toFixed(2)}%` : "—"}</td>
+                  <td className="small">
+                    {o.stopUsd ? `stop ${price(o.stopUsd)}` : "no stop"}
+                    {o.tpUsd ? ` · target ${price(o.tpUsd)}${o.tpBps < 10_000 ? ` (${o.tpBps / 100}%)` : ""}` : ""}
+                    {o.trailAfterR ? " · trails from +1R" : o.trailBps ? " · trails" : ""}
+                  </td>
+                  <td className="num">
+                    <button className="small-btn ghost" disabled={!!tilt.busy} onClick={() => tilt.actions.cancelOrder(o)}>
+                      {tilt.busy === `cancel-${o.index}` ? "…" : "Cancel"}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="fine">Checked against your mandate when the price reaches them, not now.</p>
+    </div>
   );
 }
 
@@ -180,8 +230,30 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
       <span className="stop-risk">−{usd(Math.abs(p.size) * Math.abs(p.markUsd - p.stop.triggerUsd))} if hit</span>
       <span className="muted small">
         {dist.toFixed(1)}% · {STOP_REASON_TEXT[p.stop.reason]}
-        {p.stop.trailBps ? ` · trails ${(p.stop.trailBps / 100).toFixed(1)}%` : ""}
+        {p.stop.trailBps ? (p.stop.activateUsd ? ` · trails from ${price(p.stop.activateUsd)}` : ` · trails ${(p.stop.trailBps / 100).toFixed(1)}%`) : ""}
       </span>
+      {p.stop.tpUsd ? (
+        <span className="small">
+          Target {price(p.stop.tpUsd)}
+          {p.stop.tpBps < 10_000 ? ` (${p.stop.tpBps / 100}%)` : ""}{" "}
+          <span className="good">+{usd(Math.abs(p.size) * (p.stop.tpBps / 10_000) * Math.abs(p.stop.tpUsd - p.entryUsd))}</span>{" "}
+          <button className="link-btn" disabled={busy} onClick={() => tilt.actions.setTakeProfit(p, null)}>
+            Remove
+          </button>
+        </span>
+      ) : (
+        <span className="small">
+          {[2, 3].map((r) => {
+            const tp = atR({ entryUsd: p.entryUsd, stopUsd: p.stop!.triggerUsd }, r);
+            const ahead = long ? tp > mark : tp < mark;
+            return ahead ? (
+              <button key={r} className="link-btn" disabled={busy} onClick={() => tilt.actions.setTakeProfit(p, tp)}>
+                Target {r}R
+              </button>
+            ) : null;
+          })}
+        </span>
+      )}
       <span className="stop-actions">
         <button
           className="link-btn"

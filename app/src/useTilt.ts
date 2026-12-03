@@ -31,6 +31,11 @@ import {
   sendTx,
   setComputeUnitLimitIx,
   setStopIx,
+  setOrderIx,
+  type OpenOrder,
+  stopExtras,
+  type TradeStats,
+  tradeStats,
   StopReason,
   ticksToPrice,
   tiltAccounts,
@@ -57,7 +62,17 @@ const USDC = 1_000_000n;
 export const ONBOARD_DEPOSIT_USDC = 1_000;
 
 /** A stop to place with an order, or on an open position. */
-export type StopPlan = { priceUsd: number; trailBps: number; reason: number };
+export type StopPlan = {
+  priceUsd: number;
+  trailBps: number;
+  reason: number;
+  /** take-profit price (null = none; undefined on a move = keep the current one) */
+  tpUsd?: number | null;
+  /** share of the position the take-profit closes, bps */
+  tpBps?: number;
+  /** trailing starts once the price is 1R in profit, from breakeven */
+  trailAfterR?: boolean;
+};
 
 export const STOP_REASON_TEXT: Record<number, string> = {
   [StopReason.Manual]: "set by you",
@@ -87,6 +102,8 @@ export function useTilt() {
   const [health, setHealth] = useState<Health | null>(null);
   const [journal, setJournal] = useState<JournalEntry[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [stats, setStats] = useState<TradeStats | null>(null);
+  const txLogs = useRef(new Map<string, string[]>());
   // The program reads the validator's clock, which drifts from the wall clock (on the
   // throttled demo validator it runs slow). Day boundaries and lock times use chain time.
   const skew = useRef(0);
@@ -134,6 +151,7 @@ export function useTilt() {
   );
 
   const prevSnap = useRef<AccountSnapshot | null>(null);
+  const cancelled = useRef(new Set<string>());
   const closing = useRef(false);
   const refresh = useCallback(async () => {
     if (!rpc || !cfg || !accts || refreshing.current) return;
@@ -154,13 +172,45 @@ export function useTilt() {
       const before = prevSnap.current;
       if (before && !closing.current) {
         for (const p of before.positions) {
-          if (p.stop && !s.positions.some((x) => x.market.symbol === p.market.symbol)) {
+          const now = s.positions.find((x) => x.market.symbol === p.market.symbol);
+          if (p.stop?.tpUsd && now && Math.abs(now.size) < Math.abs(p.size) && !now.stop?.tpUsd) {
+            log({
+              kind: "info",
+              title: `Take-profit hit: ${Math.round((1 - Math.abs(now.size) / Math.abs(p.size)) * 100)}% of ${p.market.symbol} closed`,
+              detail: `The price reached ${usd(p.stop.tpUsd)}. The rest stays protected by its stop at ${usd(now.stop?.triggerUsd ?? p.stop.triggerUsd)}.`,
+            });
+          }
+          if (p.stop && !now) {
             log({
               kind: "info",
               title: `Stop hit: ${p.market.symbol} position closed`,
               detail: `The price reached your stop at ${usd(p.stop.triggerUsd)}. The Tilt program closed it, reduce-only; anyone can trigger a stop, no one can add risk with it.`,
             });
           }
+        }
+      }
+      // A limit order gone without a cancel from us: filled, or refused by the mandate at the fill.
+      if (before) {
+        for (const o of before.orders) {
+          const key = `${o.index}:${o.createdAt}`;
+          if (s.orders.some((x) => x.index === o.index && x.createdAt === o.createdAt) || cancelled.current.has(key)) continue;
+          const was = before.positions.find((x) => x.market.symbol === o.market.symbol);
+          const isNow = s.positions.find((x) => x.market.symbol === o.market.symbol);
+          const grew = (isNow ? isNow.size : 0) * (o.long ? 1 : -1) > (was ? was.size : 0) * (o.long ? 1 : -1) + 1e-12;
+          log(
+            grew
+              ? {
+                  kind: "ok",
+                  title: `Limit ${o.long ? "buy" : "sell"} ${o.market.symbol} filled near ${usd(o.limitUsd)}`,
+                  detail: `The price reached your limit; the program checked your mandate at that moment and filled it${o.stopUsd ? ", with its stop" : ""}.`,
+                }
+              : {
+                  kind: "refused",
+                  by: "tilt",
+                  title: `Limit ${o.market.symbol} cancelled by your mandate`,
+                  detail: "When the price reached it, your mandate refused the new risk (day locked, cooling off or leverage). Nothing was traded.",
+                },
+          );
         }
       }
       prevSnap.current = s;
@@ -182,6 +232,38 @@ export function useTilt() {
       clearInterval(tick);
     };
   }, [refresh]);
+
+  // The trader's record, from the logs of every transaction that touched their mandate
+  // (their orders and refusals, and the keeper's stop, take-profit and limit cranks).
+  const loadStats = useCallback(async () => {
+    if (!rpc || !accts) return;
+    try {
+      const sigs = await rpc.getSignaturesForAddress(accts.t.mandate, { limit: 200, commitment: "confirmed" }).send();
+      const missing = sigs.map((x) => x.signature).filter((sig) => !txLogs.current.has(sig));
+      for (let i = 0; i < missing.length; i += 10) {
+        await Promise.all(
+          missing.slice(i, i + 10).map(async (sig) => {
+            const tx = await rpc
+              .getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0, encoding: "json" })
+              .send()
+              .catch(() => null);
+            if (tx?.meta) txLogs.current.set(sig, [...(tx.meta.logMessages ?? [])]);
+          }),
+        );
+      }
+      const keep = new Set(sigs.map((x) => x.signature as string));
+      setStats(tradeStats([...txLogs.current].filter(([sig]) => keep.has(sig)).map(([, l]) => l)));
+    } catch {
+      /* next time */
+    }
+  }, [rpc, accts]);
+  useEffect(() => {
+    if (!snap?.mandate) return;
+    loadStats();
+    const id = setInterval(loadStats, 20_000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadStats, !!snap?.mandate]);
 
   // A daily network reset wipes accounts: at boot, forget a journal whose mandate is gone.
   const bootChecked = useRef(false);
@@ -270,13 +352,20 @@ export function useTilt() {
       const routed = await routeOrder(rpc, wallet, accts.t, cfg.env, m, marketOrder(m, side, lots, worst), cfg.flightBuilder);
       const long = side === Side.Bid;
       const stopIx = (ticks: bigint, s: StopPlan) =>
-        setStopIx(wallet, accts.t, cfg.env, { orderbook: m.orderbook, spline: m.spline }, { triggerTicks: ticks, trailBps: s.trailBps, reason: s.reason });
+        setStopIx(wallet, accts.t, cfg.env, { orderbook: m.orderbook, spline: m.spline }, {
+          triggerTicks: ticks,
+          trailBps: s.trailBps,
+          reason: s.reason,
+          ...stopExtras(m, { long, markUsd: p, entryUsd: p, triggerTicks: ticks, trailBps: s.trailBps, tpUsd: s.tpUsd, tpBps: s.tpBps, trailAfterR: s.trailAfterR, stopUsd: s.priceUsd }),
+        });
       // The stop goes in the same transaction: the position is never unprotected.
       let r = await send(
         [setComputeUnitLimitIx(1_400_000), routed.ix, ...(stop ? [stopIx(stopTicks(m, stop.priceUsd, long), stop)] : [])],
         true,
       );
-      let stopNote = stop ? ` Stop at ${usd(stop.priceUsd)} (${STOP_REASON_TEXT[stop.reason]}${stop.trailBps ? `, trails ${pctBps(stop.trailBps)}` : ""}).` : "";
+      let stopNote = stop
+        ? ` Stop at ${usd(stop.priceUsd)} (${STOP_REASON_TEXT[stop.reason]}${stop.trailBps ? `, trails ${pctBps(stop.trailBps)}${stop.trailAfterR ? " from +1R" : ""}` : ""}).${stop.tpUsd ? ` Take-profit at ${usd(stop.tpUsd)}${(stop.tpBps ?? 10_000) < 10_000 ? ` for ${Math.round((stop.tpBps ?? 0) / 100)}%` : ""}.` : ""}`
+        : "";
       const refusedStop = !r.ok && stop && parseTiltEvents(r.logs).find((e) => e.kind === "REFUSED" && ["6009", "6010"].includes(e.fields.code));
       if (refusedStop && stop) {
         // Our estimate of the mandate's lock price was a hair off: order alone, then the stop at the program's own cap.
@@ -306,6 +395,8 @@ export function useTilt() {
       if (!cfg || !wallet || !accts) return;
       const m = pos.market;
       const long = pos.size > 0;
+      const mark = priceOf(m.symbol) || pos.markUsd;
+      const cur = pos.stop;
       const sendStop = (ticks: bigint) =>
         send([
           setComputeUnitLimitIx(400_000),
@@ -313,6 +404,25 @@ export function useTilt() {
             triggerTicks: ticks,
             trailBps: plan?.trailBps ?? 0,
             reason: plan?.reason ?? StopReason.Manual,
+            // A move keeps the take-profit and the 1R activation, when they still fit.
+            ...(plan && ticks > 0n
+              ? stopExtras(m, {
+                  long,
+                  markUsd: mark,
+                  entryUsd: pos.entryUsd,
+                  triggerTicks: ticks,
+                  trailBps: plan.trailBps,
+                  tpUsd: plan.tpUsd === undefined ? cur?.tpUsd : plan.tpUsd,
+                  tpBps: plan.tpBps ?? cur?.tpBps ?? 10_000,
+                  activate: plan.trailAfterR
+                    ? null
+                    : cur?.activateUsd && cur.breakevenUsd
+                      ? { atUsd: cur.activateUsd, breakevenUsd: cur.breakevenUsd }
+                      : null,
+                  trailAfterR: plan.trailAfterR,
+                  stopUsd: plan.priceUsd,
+                })
+              : {}),
           }),
         ], true);
       let r = await sendStop(plan ? stopTicks(m, plan.priceUsd, long) : 0n);
@@ -329,6 +439,54 @@ export function useTilt() {
         plan ? `${m.symbol} stop moved to ${usd(placedUsd)}${refused ? " (your mandate's limit)" : ""}` : `${m.symbol} stop removed`,
         plan ? "A stop can be anywhere between the price and your mandate's limit." : "Your mandate still blocks new risk past the daily loss limit.",
       );
+    });
+
+  /** Take-profit on an open position (null removes it); the stop stays where it is. */
+  const setTakeProfit = (pos: Position, tpUsd: number | null, tpBps = 10_000) => {
+    if (!pos.stop) return;
+    return setStop(pos, { priceUsd: pos.stop.triggerUsd, trailBps: pos.stop.trailBps, reason: pos.stop.reason, tpUsd, tpBps });
+  };
+
+  /**
+   * A limit order kept by Tilt: nothing goes to Phoenix now. When the price reaches the
+   * limit, anyone (the keeper) cranks it; the program then checks the mandate at that
+   * moment and fills it with its stop, or cancels it.
+   */
+  const placeLimit = (symbol: string, side: Side, notionalUsd: number, limitUsd: number, label: string, stop: StopPlan | null) =>
+    run(`order-${symbol}`, async () => {
+      if (!cfg || !wallet || !accts) return;
+      const m = market(symbol);
+      const lots = baseToLots(m, notionalUsd / limitUsd);
+      if (lots <= 0n) throw new Error("Size too small");
+      const long = side === Side.Bid;
+      const triggerTicks = stop ? stopTicks(m, stop.priceUsd, long) : 0n;
+      const tp = stop?.tpUsd ? priceToTicks(m, stop.tpUsd) : 0n;
+      const r = await send([
+        setOrderIx(wallet, accts.t, { orderbook: m.orderbook, spline: m.spline }, {
+          bid: long,
+          lots,
+          limitTicks: priceToTicks(m, limitUsd),
+          stopTicks: triggerTicks,
+          trailBps: stop?.trailBps ?? 0,
+          tpTicks: tp,
+          tpBps: tp ? Math.min(10_000, stop?.tpBps ?? 10_000) : 0,
+          trailAfterR: !!(stop?.trailAfterR && stop.trailBps > 0),
+          reason: stop?.reason ?? StopReason.Manual,
+        }),
+      ]);
+      report(
+        r,
+        `${label}: limit at ${usd(limitUsd)} placed`,
+        `Kept by Tilt, not on the book: when the price reaches ${usd(limitUsd)}, the program checks your mandate at that moment, then fills it${stop ? ` with its stop at ${usd(stop.priceUsd)}` : ""}, or cancels it.`,
+      );
+    });
+
+  const cancelOrder = (o: OpenOrder) =>
+    run(`cancel-${o.index}`, async () => {
+      if (!cfg || !wallet || !accts) return;
+      const r = await send([setOrderIx(wallet, accts.t, { orderbook: o.market.orderbook, spline: o.market.spline }, null, o.index)]);
+      if (r.ok) cancelled.current.add(`${o.index}:${o.createdAt}`);
+      report(r, `${o.market.symbol} limit order cancelled`);
     });
 
   const close = (pos: Position, fraction = 1) =>
@@ -458,12 +616,13 @@ export function useTilt() {
     loaded,
     health,
     journal,
+    stats,
     busy,
     now,
     chainClock,
     priceOf,
     preview,
-    actions: { onboard, order, close, closeAll, setStop, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },
+    actions: { onboard, order, placeLimit, cancelOrder, setTakeProfit, close, closeAll, setStop, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },
   };
 }
 

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { clock, countdown, duration, lev, pctBps, short } from "../lib/format.ts";
 import type { Tilt } from "../useTilt.ts";
 import { LimitBar } from "./LimitBar.tsx";
+import { CooldownField, NO_COOLDOWN } from "./CooldownField.tsx";
 
 function Gauge({ label, value, max, fmt }: { label: string; value: number; max: number; fmt: (x: number) => string }) {
   const ratio = max > 0 ? value / max : 0;
@@ -46,12 +47,28 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
         </div>
       ) : null}
 
+      {!locked && m.cooldownUntil > tilt.now ? (
+        <div className="banner warn">
+          Cooling off after losing trades: new risk refused until <strong>{tilt.chainClock(m.cooldownUntil)}</strong> (
+          {countdown(m.cooldownUntil - tilt.now)}). Closing is still allowed. You chose this rule, cold.
+        </div>
+      ) : null}
+
       <Gauge label="Leverage" value={s.leverageX100} max={m.active.maxLeverageX100} fmt={lev} />
       <Gauge label="Today's loss" value={s.dayLossBps} max={m.active.maxDailyLossBps} fmt={pctBps} />
 
       <dl className="facts">
         <dt>Markets</dt>
         <dd>{names(m.active.markets)}</dd>
+        <dt>Pause</dt>
+        <dd>
+          {m.active.cooldown?.losses
+            ? `${m.active.cooldown.losses} losing ${m.active.cooldown.losses > 1 ? "closes" : "close"} in ${duration(m.active.cooldown.windowSecs)} → ${duration(m.active.cooldown.secs)} without new risk`
+            : "off"}
+          {m.active.cooldown?.losses
+            ? ` · recent losses: ${m.lossTimes.filter((t) => t > 0 && tilt.now - t <= (m.active.cooldown?.windowSecs ?? 0)).length}`
+            : ""}
+        </dd>
         <dt>Loosening takes</dt>
         <dd>{duration(m.active.loosenDelaySecs)}</dd>
         <dt>Phoenix account</dt>
@@ -87,14 +104,24 @@ function EditLimits({ tilt, current, onDone }: { tilt: Tilt; current: Limits; on
   const [levX, setLevX] = useState(current.maxLeverageX100 / 100);
   const [lossPct, setLossPct] = useState(current.maxDailyLossBps / 100);
   const [markets, setMarkets] = useState<number[]>(current.markets);
+  const [cooldown, setCooldown] = useState(current.cooldown ?? NO_COOLDOWN);
+  const cur = current.cooldown ?? NO_COOLDOWN;
+  // Same rule as the program: fewer losses, longer window or longer pause is stricter.
+  const coolLooser =
+    cur.losses > 0 &&
+    (cooldown.losses === 0 || cooldown.losses > cur.losses || cooldown.windowSecs < cur.windowSecs || cooldown.secs < cur.secs);
   const looser =
-    levX * 100 > current.maxLeverageX100 || lossPct * 100 > current.maxDailyLossBps || markets.some((id) => !current.markets.includes(id));
+    levX * 100 > current.maxLeverageX100 ||
+    lossPct * 100 > current.maxDailyLossBps ||
+    markets.some((id) => !current.markets.includes(id)) ||
+    coolLooser;
   const submit = async () => {
     await tilt.actions.updateLimits({
       maxLeverageX100: Math.round(levX * 100),
       maxDailyLossBps: Math.round(lossPct * 100),
       loosenDelaySecs: current.loosenDelaySecs,
       markets,
+      cooldown,
     });
     onDone();
   };
@@ -124,6 +151,7 @@ function EditLimits({ tilt, current, onDone }: { tilt: Tilt; current: Limits; on
           </button>
         ))}
       </div>
+      <CooldownField value={cooldown} onChange={setCooldown} />
       <p className={`note ${looser ? "warn-text" : ""}`}>
         {looser
           ? `This loosens your mandate: the looser part takes effect in ${duration(current.loosenDelaySecs)}.`
