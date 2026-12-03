@@ -286,7 +286,7 @@ export function Ticket({
   const label =
     (riskMode
       ? `${side === Side.Bid ? "Long" : "Short"} ${symbol} · ${usd(sized?.riskUsd ?? 0, 0)} at risk`
-      : `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`) + (isLimit ? ` · limit ${price(limitPrice)}` : "");
+      : `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`) + (isLimit ? `, limit ${price(limitPrice)}` : "");
   const busy = tilt.busy === `order-${symbol}`;
 
   // Pro mode shortcuts: B / S pick the side, Enter sends, Shift+X closes everything.
@@ -503,7 +503,7 @@ export function Ticket({
                   />
                   <span className="muted small">
                     {stopPrice ? `${(((stopPrice - p) / p) * 100).toFixed(2)}%` : ""}
-                    {plan?.trailBps ? ` · follows the price at this distance` : ""}
+                    {plan?.trailBps ? `, follows the price at this distance` : ""}
                   </span>
                   {manual !== null ? (
                     <button className="link-btn" onClick={() => setManual(null)}>
@@ -562,7 +562,7 @@ export function Ticket({
                       }}
                     />
                     <span className="muted small">
-                      {(((tpUsd - p) / p) * 100).toFixed(2)}%{tpRNow !== null ? ` · ${tpRNow.toFixed(1)}R` : ""}
+                      {(((tpUsd - p) / p) * 100).toFixed(2)}%{tpRNow !== null ? ` (${tpRNow.toFixed(1)}R)` : ""}
                     </span>
                     {tpManual !== null ? (
                       <button className="link-btn" onClick={() => setTpManual(null)}>
@@ -590,7 +590,7 @@ export function Ticket({
                 ) : null}
               </>
             ) : null}
-            {!autoStop ? <div className="small muted">No stop: only your mandate's daily lock protects this position.</div> : null}
+            {!autoStop ? <div className="small muted">No stop: only your mandate’s daily lock protects this position.</div> : null}
           </div>
         ) : null}
 
@@ -611,7 +611,7 @@ export function Ticket({
               >
                 {lev(levAfter)}
               </strong>{" "}
-              · your mandate: {lev(m.active.maxLeverageX100)}
+              (your mandate: {lev(m.active.maxLeverageX100)})
               <LimitBar value={levAfter} max={m.active.maxLeverageX100} label="Leverage after the order" />
             </li>
             {isLimit ? null : (
@@ -633,7 +633,7 @@ export function Ticket({
                     {!q.fullyFilled ? (
                       <span className="warn-text">
                         {" "}
-                        · fills only {qty(
+                        , fills only {qty(
                           q.filledBase,
                           market.baseLotDecimals,
                         )}{" "}
@@ -688,7 +688,7 @@ export function Ticket({
                     {v.liquidationUsd ? (
                       <>
                         {" "}
-                        · official liquidation (Hawkeye) at{" "}
+                        , official liquidation (Hawkeye) at{" "}
                         <strong>{price(v.liquidationUsd)}</strong> (
                         {pctSigned(((v.liquidationUsd - p) / p) * 100, 1)} from
                         the price)

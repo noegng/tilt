@@ -25,7 +25,7 @@ export function Journal({ tilt }: { tilt: Tilt }) {
                 {clock(e.at)}
                 {e.signature ? (
                   <>
-                    {" · "}
+                    {", "}
                     <a href={explorerTxUrl(e.signature, cfg.rpcUrl)} target="_blank" rel="noreferrer">
                       view transaction
                     </a>
@@ -65,20 +65,20 @@ function Stats({ tilt }: { tilt: Tilt }) {
             </strong>
           </div>
           <div>
-            <span className="muted">Avg win · loss</span>
+            <span className="muted">Avg win and loss</span>
             <strong className="num small">
-              {s.avgWinUsd !== null ? <span className="good">{usd(s.avgWinUsd)}</span> : "—"} ·{" "}
+              {s.avgWinUsd !== null ? <span className="good">{usd(s.avgWinUsd)}</span> : "—"} /{" "}
               {s.avgLossUsd !== null ? <span className="bad">{usd(s.avgLossUsd)}</span> : "—"}
             </strong>
           </div>
         </div>
       ) : null}
       <div className="small muted">
-        {s.stopHits ? `${s.stopHits} stop${s.stopHits > 1 ? "s" : ""} hit · ` : ""}
-        {s.takeProfits ? `${s.takeProfits} take-profit${s.takeProfits > 1 ? "s" : ""} · ` : ""}
-        {s.limitFills ? `${s.limitFills} limit fill${s.limitFills > 1 ? "s" : ""} · ` : ""}
-        {s.cooldowns ? `${s.cooldowns} cooling-off pause${s.cooldowns > 1 ? "s" : ""} · ` : ""}
-        read from your mandate's transactions on-chain
+        {s.stopHits ? `${s.stopHits} stop${s.stopHits > 1 ? "s" : ""} hit, ` : ""}
+        {s.takeProfits ? `${s.takeProfits} take-profit${s.takeProfits > 1 ? "s" : ""}, ` : ""}
+        {s.limitFills ? `${s.limitFills} limit fill${s.limitFills > 1 ? "s" : ""}, ` : ""}
+        {s.cooldowns ? `${s.cooldowns} cooling-off pause${s.cooldowns > 1 ? "s" : ""}, ` : ""}
+        read from your mandate’s transactions on-chain
       </div>
       {refusedTotal > 0 ? (
         <div className="saved small">

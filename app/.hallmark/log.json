@@ -1,0 +1,29 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "site",
+  "shape": "Feature Stack",
+  "theme": "midnight",
+  "axes": "dark/grotesk-sans/cool",
+  "hero": "Stage",
+  "nav": "edge-aligned",
+  "footer": "mast",
+  "imagery": "the product",
+  "photos": [],
+  "entry": "src/styles.css",
+  "fingerprint": "stage-hero/figure-band/feature-stack/rows/form/mast",
+  "sections": [
+   "hero",
+   "figure",
+   "feature-stack",
+   "rows",
+   "form",
+   "footer"
+  ],
+  "signature": "the limit line the 20x order crosses",
+  "waived": [],
+  "prompt": "on-chain risk mandate for perps traders, then a trading terminal",
+  "date": "2026-12-03"
+ }
+]

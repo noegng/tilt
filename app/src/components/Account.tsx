@@ -10,7 +10,7 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
     <section className="card">
       <div className="card-head">
         <h2>Account</h2>
-        <span className="muted small">read by Hawkeye, Phoenix's risk engine</span>
+        <span className="muted small">read by Hawkeye, Phoenix’s risk engine</span>
       </div>
       <div className="kpis">
         <div>
@@ -31,7 +31,8 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
         </div>
       </div>
       <div className="wallet-line muted small">
-        Wallet: {usd(s.walletUsdc, 0)} USDC · {usd(s.walletPhoenix, 0)} in Phoenix collateral · withdrawable now:{" "}
+        Wallet: {usd(s.walletUsdc, 0)} USDC, {usd(s.walletPhoenix, 0)} in Phoenix collateral.<br />
+        Withdrawable now:{" "}
         {usd(s.withdrawableUsd)}
       </div>
       <div className="row">
@@ -130,7 +131,7 @@ function OpenOrders({ tilt }: { tilt: Tilt }) {
               <th className="num">Size</th>
               <th className="num">Limit</th>
               <th className="num">From price</th>
-              <th>Stop · target</th>
+              <th>Stop and target</th>
               <th className="num" />
             </tr>
           </thead>
@@ -147,8 +148,8 @@ function OpenOrders({ tilt }: { tilt: Tilt }) {
                   <td className="num muted">{live ? `${(((o.limitUsd - live) / live) * 100).toFixed(2)}%` : "—"}</td>
                   <td className="small">
                     {o.stopUsd ? `stop ${price(o.stopUsd)}` : "no stop"}
-                    {o.tpUsd ? ` · target ${price(o.tpUsd)}${o.tpBps < 10_000 ? ` (${o.tpBps / 100}%)` : ""}` : ""}
-                    {o.trailAfterR ? " · trails from +1R" : o.trailBps ? " · trails" : ""}
+                    {o.tpUsd ? `, target ${price(o.tpUsd)}${o.tpBps < 10_000 ? ` (${o.tpBps / 100}%)` : ""}` : ""}
+                    {o.trailAfterR ? ", trails from +1R" : o.trailBps ? ", trails" : ""}
                   </td>
                   <td className="num">
                     <button className="small-btn ghost" disabled={!!tilt.busy} onClick={() => tilt.actions.cancelOrder(o)}>
@@ -229,8 +230,8 @@ function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
       <span className="stop-price">{price(p.stop.triggerUsd)}</span>
       <span className="stop-risk">−{usd(Math.abs(p.size) * Math.abs(p.markUsd - p.stop.triggerUsd))} if hit</span>
       <span className="muted small">
-        {dist.toFixed(1)}% · {STOP_REASON_TEXT[p.stop.reason]}
-        {p.stop.trailBps ? (p.stop.activateUsd ? ` · trails from ${price(p.stop.activateUsd)}` : ` · trails ${(p.stop.trailBps / 100).toFixed(1)}%`) : ""}
+        {dist.toFixed(1)}%, {STOP_REASON_TEXT[p.stop.reason]}
+        {p.stop.trailBps ? (p.stop.activateUsd ? `, trails from ${price(p.stop.activateUsd)}` : `, trails ${(p.stop.trailBps / 100).toFixed(1)}%`) : ""}
       </span>
       {p.stop.tpUsd ? (
         <span className="small tp-line">

@@ -9,7 +9,7 @@ export function DemoPanel({ tilt }: { tilt: Tilt }) {
       <div className="card-head">
         <h2>Demo network</h2>
         <span className="muted small">
-          Solana validator with the real Phoenix programs · 1 day = {duration(cfg.daySecs)}
+          Solana validator with the real Phoenix programs; 1 day = {duration(cfg.daySecs)}
         </span>
       </div>
       <div className="demo-grid">
@@ -38,7 +38,7 @@ export function DemoPanel({ tilt }: { tilt: Tilt }) {
         </button>
       </div>
       <p className="fine">
-        These buttons exist only on the demo network: they move the oracle and the book, or send the order Hugo "on tilt" would try
+        These buttons exist only on the demo network: they move the oracle and the book, or send the order Hugo “on tilt” would try
         from a terminal, signed by his wallet, straight to Phoenix.
       </p>
     </section>

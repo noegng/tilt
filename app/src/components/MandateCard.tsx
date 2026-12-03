@@ -42,7 +42,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
 
       {locked ? (
         <div className="banner bad">
-          Today's loss {pctBps(s.dayLossBps)} ≥ {pctBps(m.active.maxDailyLossBps)}. New risk refused until{" "}
+          Today’s loss {pctBps(s.dayLossBps)} ≥ {pctBps(m.active.maxDailyLossBps)}. New risk refused until{" "}
           <strong>{tilt.chainClock(reopen)}</strong> ({countdown(reopen - tilt.now)}). Closing and withdrawing are still allowed.
         </div>
       ) : null}
@@ -55,7 +55,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
       ) : null}
 
       <Gauge label="Leverage" value={s.leverageX100} max={m.active.maxLeverageX100} fmt={lev} />
-      <Gauge label="Today's loss" value={s.dayLossBps} max={m.active.maxDailyLossBps} fmt={pctBps} />
+      <Gauge label="Today’s loss" value={s.dayLossBps} max={m.active.maxDailyLossBps} fmt={pctBps} />
 
       <dl className="facts">
         <dt>Markets</dt>
@@ -66,7 +66,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
             ? `${m.active.cooldown.losses} losing ${m.active.cooldown.losses > 1 ? "closes" : "close"} in ${duration(m.active.cooldown.windowSecs)} → ${duration(m.active.cooldown.secs)} without new risk`
             : "off"}
           {m.active.cooldown?.losses
-            ? ` · recent losses: ${m.lossTimes.filter((t) => t > 0 && tilt.now - t <= (m.active.cooldown?.windowSecs ?? 0)).length}`
+            ? `; recent losses: ${m.lossTimes.filter((t) => t > 0 && tilt.now - t <= (m.active.cooldown?.windowSecs ?? 0)).length}`
             : ""}
         </dd>
         <dt>Loosening takes</dt>
@@ -76,7 +76,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
           <a href={addr(tilt.accts!.t.traderAccount)} target="_blank" rel="noreferrer">
             {short(tilt.accts!.t.traderAccount)}
           </a>{" "}
-          · owner: the Tilt program
+          (owner: the Tilt program)
         </dd>
       </dl>
       <p className="fine">Not you, not us: only the program can trade this account, and it has no admin key.</p>

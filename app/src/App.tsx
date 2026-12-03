@@ -62,7 +62,7 @@ export function App() {
 
   return (
     <div className={`app ${tilt.loaded && tilt.snap?.mandate ? "" : "is-intro"} ${pro ? "pro" : ""}`}>
-      <header className="top">
+      <header className="top wrap">
         <div className="brand">
           <span className="mark" aria-hidden="true" />
           <span className="name">Tilt</span>
@@ -71,7 +71,7 @@ export function App() {
         <div className="status">
           {health ? (
             <span className={`dot ${health.seeded && keeperFresh ? "good" : "warn"}`} title="demo network slot">
-              demo network · slot {health.slot}
+              demo network, slot {health.slot}
             </span>
           ) : null}
           <WalletMenu tilt={tilt} />
@@ -88,18 +88,26 @@ export function App() {
         </div>
       </header>
 
-      {tilt.fatal ? <div className="card banner bad">{tilt.fatal}</div> : null}
+      {tilt.fatal ? (
+        <div className="wrap">
+          <div className="banner bad">{tilt.fatal}</div>
+        </div>
+      ) : null}
       {!tilt.fatal && !tilt.loaded ? <div className="loading">Connecting to the demo network…</div> : null}
 
       {tilt.loaded && tilt.snap && !tilt.snap.mandate ? (
         <>
           <Onboarding tilt={tilt} />
-          {tilt.journal.length ? <Journal tilt={tilt} /> : null}
+          {tilt.journal.length ? (
+            <div className="wrap intro-journal">
+              <Journal tilt={tilt} />
+            </div>
+          ) : null}
         </>
       ) : null}
 
       {tilt.loaded && tilt.snap?.mandate ? (
-        <>
+        <div className="wrap terminal-shell">
           <main className="terminal">
             <div className="col main-col">
               <section className="card chart-card">
@@ -147,21 +155,29 @@ export function App() {
                 />
               </section>
               <Positions tilt={tilt} />
+              <div className="below">
+                <AccountCard tilt={tilt} />
+                <Journal tilt={tilt} />
+              </div>
+              <DemoPanel tilt={tilt} />
             </div>
             <div className="col side-col">
               <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} draggedTp={draggedTp} pro={pro} />
               <MandateCard tilt={tilt} />
-              <AccountCard tilt={tilt} />
-              <Journal tilt={tilt} />
             </div>
           </main>
-          <DemoPanel tilt={tilt} />
-        </>
+        </div>
       ) : null}
 
-      <footer className="foot muted small">
-        Tilt · Perps &amp; Prediction Markets hackathon (Solana Foundation) · demo network with fake USDC, no real funds ·
-        Pinocchio program + Phoenix CPI (Rise) + Hawkeye
+      <footer className="foot">
+        <div className="wrap foot-mast">
+          <p className="foot-word">Tilt</p>
+          <ul className="foot-lines">
+            <li>Perps &amp; Prediction Markets hackathon, Solana Foundation</li>
+            <li>Demo network with fake USDC, no real funds</li>
+            <li>Pinocchio program, Phoenix CPI (Rise), Hawkeye</li>
+          </ul>
+        </div>
       </footer>
     </div>
   );

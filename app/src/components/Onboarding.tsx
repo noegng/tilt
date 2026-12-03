@@ -8,49 +8,101 @@ const PAPER =
   "https://drops.dagstuhl.de/storage/00lipics/lipics-vol395-aft2026/LIPIcs.AFT.2026.36/LIPIcs.AFT.2026.36.pdf";
 
 export function Onboarding({ tilt }: { tilt: Tilt }) {
-  const go = () => document.getElementById("mandate")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const go = () => document.getElementById("mandate")?.scrollIntoView({ behavior: "smooth", block: "start" });
   return (
     <div className="onboarding">
-      <section className="hero">
-        <div className="hero-text">
-          <p className="eyebrow">A risk mandate for Phoenix perps, on Solana</p>
-          <h1>
-            Set your limits <em>cold</em>
-            <br />
-            The program enforces them hot
-          </h1>
-          <p className="lede">
-            You sign your max leverage and max daily loss while calm. After a bad day, the 20x "win it back" trade is refused
-            on-chain, even from a terminal. Closing and withdrawing always work.
-          </p>
-          <div className="actions">
-            <button className="primary big" onClick={go}>
-              Try it in 2 minutes
-            </button>
-            <a className="quiet-link" href="#how">
-              How it works
-            </a>
+      <div className="hero-scene">
+        <section className="hero wrap">
+          <div className="hero-text settle">
+            <h1>Set your limits cold</h1>
+            <p className="lead">A risk mandate for Phoenix perps: the Solana program enforces it hot.</p>
+            <div className="actions">
+              <button type="button" className="primary big" onClick={go}>
+                Try it in 2 minutes
+              </button>
+              <a className="quiet-link" href="#how">
+                How it works
+              </a>
+            </div>
           </div>
-          <p className="source">
-            96% of the volume liquidated on Hyperliquid comes from manual traders, who lost $1.11B in 15 months.{" "}
-            <a href={PAPER} target="_blank" rel="noreferrer">
-              Stanford and Columbia, AFT 2026
-            </a>
-          </p>
+          <Replay />
+        </section>
+      </div>
+
+      <section className="figure-band" aria-label="Who gets liquidated">
+        <div className="wrap figure-row">
+          <p className="fig">96%</p>
+          <div className="fig-text">
+            <p className="display-s">
+              of the volume liquidated on Hyperliquid comes from manual traders, who lost $1.11B in 15&nbsp;months.
+            </p>
+            <cite>
+              <a href={PAPER} target="_blank" rel="noreferrer">
+                Stanford and Columbia, AFT 2026
+              </a>
+            </cite>
+          </div>
         </div>
-        <Replay />
       </section>
 
-      <section className="steps" id="how">
-        <Step n={1} title="Sign your limits while calm">
-          Max leverage, max loss per day, allowed markets. Your Phoenix account now belongs to the Tilt program.
-        </Step>
-        <Step n={2} title="Trade on Phoenix as usual">
-          Before each order you see the fill, the fee, your liquidation price and the program's verdict.
-        </Step>
-        <Step n={3} title="On tilt, the program says no">
-          An order past your limits fails on-chain. Loosening a rule waits a day; tightening is immediate.
-        </Step>
+      <section className="how" id="how">
+        <div className="wrap stack">
+          <div className="stack-pane">
+            <h2>Sign calm, trade as usual</h2>
+            <p>You sign your max leverage and max daily loss while calm.</p>
+          </div>
+          <ol className="steps">
+            <Step title="Sign your limits while calm" shot="/shots/mandate.png" alt="The mandate card in the Tilt terminal: leverage and today's loss against their limits, the allowed markets, the Phoenix account owned by the program">
+              Max leverage, max loss per day, allowed markets. Your Phoenix account now belongs to the Tilt program.
+            </Step>
+            <Step title="Trade on Phoenix as usual" shot="/shots/before.png" alt="The Before you click panel: size, leverage after the order, the Hawkeye fill quote, the fee and the program's verdict">
+              Before each order you see the fill, the fee, your liquidation price and the program’s verdict.
+            </Step>
+            <Step title="On tilt, the program says no" shot="/shots/refused.png" alt="A 20x order in the Tilt ticket, with the program's verdict: refused, leverage past the mandate">
+              An order past your limits fails on-chain. Loosening a rule waits a day; tightening is immediate.
+            </Step>
+          </ol>
+        </div>
+      </section>
+
+      <section className="rules" aria-labelledby="rules-head">
+        <div className="wrap">
+          <h2 id="rules-head">Refused, even from a terminal</h2>
+          <p className="lead rules-lead">After a bad day, the 20x “win it back” trade fails on-chain.</p>
+          <div className="rules-grid">
+            <div className="no">
+              <h3>The program refuses</h3>
+              <ul>
+                <li>
+                  An order past your max leverage <span>fails on-chain</span>
+                </li>
+                <li>
+                  New risk after a bad day <span>the day locks</span>
+                </li>
+                <li>
+                  New risk after losing trades in a row <span>your pause</span>
+                </li>
+                <li>
+                  Loosening a rule <span>waits a day</span>
+                </li>
+              </ul>
+            </div>
+            <div className="yes">
+              <h3>Always works</h3>
+              <ul>
+                <li>
+                  Closing a position <span>always</span>
+                </li>
+                <li>
+                  Withdrawing <span>always</span>
+                </li>
+                <li>
+                  Tightening a rule <span>at once</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
       </section>
 
       <MandateForm tilt={tilt} />
@@ -58,13 +110,17 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
   );
 }
 
-function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+function Step({ title, shot, alt, children }: { title: string; shot: string; alt: string; children: React.ReactNode }) {
   return (
-    <div className="step">
-      <span className="step-n">{n}</span>
-      <h2>{title}</h2>
-      <p>{children}</p>
-    </div>
+    <li className="step">
+      <div className="step-text">
+        <h3>{title}</h3>
+        <p>{children}</p>
+      </div>
+      <figure className="shot">
+        <img src={shot} alt={alt} width={800} height={600} decoding="async" />
+      </figure>
+    </li>
   );
 }
 
@@ -86,8 +142,10 @@ function Replay() {
   return (
     <figure className="replay" aria-label="Example: a 3x order accepted, then a 20x order refused by the Tilt program">
       <div className="replay-head">
-        <span>Hugo · SOL-PERP</span>
-        <span className="mono">mandate 5.0x · 3.00%/day</span>
+        <span>
+          <strong>Hugo</strong> on SOL-PERP
+        </span>
+        <span className="num">Mandate 5.0x, 3.00% a day</span>
       </div>
       <div className="replay-order" key={s.order}>
         <span className="replay-label">{s.order}</span>
@@ -96,14 +154,14 @@ function Replay() {
       <div className="replay-gauge">
         <div className="gauge-head">
           <span>Leverage after the order</span>
-          <span className="mono">{(s.lev / 100).toFixed(1)}x / 5.0x</span>
+          <span className="num">{(s.lev / 100).toFixed(1)}x / 5.0x</span>
         </div>
         <LimitBar value={s.lev} max={500} label="Leverage after the order" />
       </div>
       <div className="replay-gauge">
         <div className="gauge-head">
-          <span>Today's loss</span>
-          <span className="mono">{(s.loss / 100).toFixed(2)}% / 3.00%</span>
+          <span>Today’s loss</span>
+          <span className="num">{(s.loss / 100).toFixed(2)}% / 3.00%</span>
         </div>
         <LimitBar value={s.loss} max={300} label="Today's loss" />
       </div>
@@ -143,8 +201,9 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
 
   return (
     <section className="try" id="mandate">
+      <div className="wrap try-grid">
       <div className="try-text">
-        <h2>Try it: write your mandate</h2>
+        <h2>Write your mandate</h2>
         <p>
           A demo wallet already sits in your browser, with SOL for fees and 10,000 fake USDC. One signature creates your mandate
           on-chain and deposits {dep} USDC into a Phoenix account that only the Tilt program can trade.
@@ -180,9 +239,10 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
           Loosening a rule takes effect after <strong>1 day</strong>
           {demoDay ? ` (${duration(cfg.daySecs)} here: a demo day lasts ${duration(cfg.daySecs)})` : ""}. Tightening applies at once.
         </p>
-        <button className="primary big" disabled={busy || markets.length === 0} onClick={submit}>
+        <button type="button" className="primary big" disabled={busy || markets.length === 0} onClick={submit}>
           {busy ? "Signing and depositing…" : `Sign my mandate and deposit ${dep} USDC`}
         </button>
+      </div>
       </div>
     </section>
   );

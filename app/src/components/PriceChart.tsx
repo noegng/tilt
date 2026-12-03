@@ -14,9 +14,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Candle } from "../lib/api.ts";
 import { price, usd } from "../lib/format.ts";
 
-// Same validated pair as the liquidation map: blue = longs, orange = shorts.
-const LONG = "#5b9cf2";
-const SHORT = "#e07b39";
+// Colours come from the stylesheet's tokens (canvas cannot read var()); blue = longs, orange = shorts.
+const tok = (name: string) =>
+  typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const LONG = "var(--chart-long-liq)";
+const SHORT = "var(--chart-short-liq)";
 const STEP_PCT = 0.5;
 const RANGE_PCT = 30;
 
@@ -73,23 +75,23 @@ export function PriceChart({
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
-        textColor: "#7a8296",
-        fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace',
-        fontSize: 11,
+        textColor: tok("--chart-text"),
+        fontFamily: tok("--chart-font"),
+        fontSize: 12,
         attributionLogo: true,
       },
-      grid: { vertLines: { color: "rgba(238,240,245,0.04)" }, horzLines: { color: "rgba(238,240,245,0.04)" } },
-      rightPriceScale: { borderColor: "rgba(238,240,245,0.08)", scaleMargins: { top: 0.12, bottom: 0.12 } },
-      timeScale: { borderColor: "rgba(238,240,245,0.08)", timeVisible: true, secondsVisible: false, rightOffset: 8 },
+      grid: { vertLines: { color: tok("--chart-grid") }, horzLines: { color: tok("--chart-grid") } },
+      rightPriceScale: { borderColor: tok("--chart-border"), scaleMargins: { top: 0.12, bottom: 0.12 } },
+      timeScale: { borderColor: tok("--chart-border"), timeVisible: true, secondsVisible: false, rightOffset: 8 },
       crosshair: { mode: CrosshairMode.Normal },
     });
     const s = c.addSeries(CandlestickSeries, {
-      upColor: "#4cc38a",
-      downColor: "#e5484d",
+      upColor: tok("--chart-up"),
+      downColor: tok("--chart-down"),
       borderVisible: false,
-      wickUpColor: "#4cc38a",
-      wickDownColor: "#e5484d",
-      priceLineColor: "#a3a9b8",
+      wickUpColor: tok("--chart-up"),
+      wickDownColor: tok("--chart-down"),
+      priceLineColor: tok("--chart-price"),
       // Keep your own levels on screen even when they sit outside the candles' range.
       autoscaleInfoProvider: (base: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
         const r = base();
@@ -182,15 +184,15 @@ export function PriceChart({
     const add = (p: number | null, color: string, title: string, style = LineStyle.Solid) => {
       if (p && p > 0) lines.current.push(s.createPriceLine({ price: p, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
     };
-    add(lock, "#a9c8ff", "mandate locks the day", LineStyle.Solid);
-    add(stop, "#d9a54e", "stop", LineStyle.Solid);
-    if (plannedStop && (!stop || Math.abs(plannedStop - stop) / plannedStop > 0.001)) add(plannedStop, "#d9a54e", "stop with this order", LineStyle.Dashed);
-    add(tp, "#3fb68b", "take-profit", LineStyle.Solid);
-    if (plannedTp && (!tp || Math.abs(plannedTp - tp) / plannedTp > 0.001)) add(plannedTp, "#3fb68b", "take-profit with this order", LineStyle.Dashed);
-    for (const l of levels.limits ?? []) add(l, "#8b949e", "limit order", LineStyle.Dotted);
-    add(mine, "#e5484d", "your liquidation", LineStyle.Solid);
+    add(lock, tok("--chart-lock"), "mandate locks the day", LineStyle.Solid);
+    add(stop, tok("--chart-stop"), "stop", LineStyle.Solid);
+    if (plannedStop && (!stop || Math.abs(plannedStop - stop) / plannedStop > 0.001)) add(plannedStop, tok("--chart-stop"), "stop with this order", LineStyle.Dashed);
+    add(tp, tok("--chart-tp"), "take-profit", LineStyle.Solid);
+    if (plannedTp && (!tp || Math.abs(plannedTp - tp) / plannedTp > 0.001)) add(plannedTp, tok("--chart-tp"), "take-profit with this order", LineStyle.Dashed);
+    for (const l of levels.limits ?? []) add(l, tok("--chart-limit"), "limit order", LineStyle.Dotted);
+    add(mine, tok("--chart-liq"), "your liquidation", LineStyle.Solid);
     if (projected && (!mine || Math.abs(projected - mine) / projected > 0.001))
-      add(projected, "#e5484d", "after this order", LineStyle.Dashed);
+      add(projected, tok("--chart-liq"), "after this order", LineStyle.Dashed);
     // The mandate's line always fits on screen; a liquidation only when it is near (else the candles flatten).
     const near = (p: number | null) => !!p && p > 0 && live > 0 && Math.abs(p / live - 1) < 0.08;
     extra.current = [lock, stop, plannedStop, near(tp) ? tp : null, near(plannedTp) ? plannedTp : null, ...(levels.limits ?? []).filter(near), near(mine) ? mine : null, near(projected) ? projected : null].filter((x): x is number => !!x && x > 0);
@@ -263,15 +265,15 @@ export function PriceChart({
         {farMine || farProjected ? (
           <span className="far-liq">
             {farMine ? `your liquidation ${price(farMine)} (${(((farMine - live) / live) * 100).toFixed(1)}%)` : ""}
-            {farMine && farProjected ? " · " : ""}
+            {farMine && farProjected ? ", " : ""}
             {farProjected ? `after this order ${price(farProjected)}` : ""}
-            <span className="muted"> · drag the price axis to see it</span>
+            <span className="muted">; drag the price axis to see it</span>
           </span>
         ) : null}
         {below || above ? (
           <span className="muted">
             off screen: {below ? `${usd(below, 0)} below` : ""}
-            {below && above ? " · " : ""}
+            {below && above ? ", " : ""}
             {above ? `${usd(above, 0)} above` : ""}
           </span>
         ) : null}
@@ -371,7 +373,7 @@ function StopHandle({
       <span className="stop-grip" aria-hidden="true" />
       {dragging !== null || sent ? (
         <span className="stop-drag-label">
-          {price(shown)} · {dist.toFixed(2)}%{dragging === null ? (kind === "stop" || kind === "tp" ? " · sending…" : "") : ""}
+          {price(shown)} ({dist.toFixed(2)}%){dragging === null ? (kind === "stop" || kind === "tp" ? ", sending…" : "") : ""}
         </span>
       ) : (
         <span className="stop-drag-hint">drag</span>
