@@ -19,3 +19,11 @@ export async function demoWallet(): Promise<KeyPairSigner> {
 export function forgetWallet() {
   localStorage.removeItem(KEY);
 }
+
+// A real wallet (Phantom, Backpack…) chosen by name; the demo wallet otherwise.
+const STD_KEY = "tilt-wallet-std";
+export const chosenWallet = () => localStorage.getItem(STD_KEY);
+export function chooseWallet(name: string | null) {
+  if (name) localStorage.setItem(STD_KEY, name);
+  else localStorage.removeItem(STD_KEY);
+}

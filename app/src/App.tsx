@@ -10,6 +10,7 @@ import { PriceChart } from "./components/PriceChart.tsx";
 import { Ticket, type TicketPreview } from "./components/Ticket.tsx";
 import { short } from "./lib/format.ts";
 import { useTilt } from "./useTilt.ts";
+import { WalletMenu } from "./components/WalletMenu.tsx";
 
 export function App() {
   const tilt = useTilt();
@@ -58,7 +59,7 @@ export function App() {
               demo network · slot {health.slot}
             </span>
           ) : null}
-          {wallet ? <span className="wallet">wallet {short(wallet.address)}</span> : null}
+          <WalletMenu tilt={tilt} />
           {tilt.snap?.mandate ? (
             <button
               className={`pro-toggle ${pro ? "on" : ""}`}

@@ -1,5 +1,5 @@
 // All the state and actions of the Tilt demo app.
-import { type Address, type Instruction, type KeyPairSigner, createSolanaRpc } from "@solana/kit";
+import { type Address, type Instruction, type TransactionSigner, createSolanaRpc } from "@solana/kit";
 import {
   type AccountSnapshot,
   type DemoConfig,
@@ -36,6 +36,9 @@ import {
   stopExtras,
   type TradeStats,
   tradeStats,
+  type StdWallet,
+  connectWallet,
+  watchWallets,
   StopReason,
   ticksToPrice,
   tiltAccounts,
@@ -45,7 +48,26 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Health, api } from "./lib/api.ts";
 import { clock, lev, pctBps, usd } from "./lib/format.ts";
-import { demoWallet, forgetWallet } from "./lib/wallet.ts";
+import { chooseWallet, chosenWallet, demoWallet, forgetWallet } from "./lib/wallet.ts";
+
+/** Wait for a wallet extension to register (they inject after the page loads). */
+function findWallet(name: string, ms: number): Promise<StdWallet | null> {
+  return new Promise((resolve) => {
+    let stop = () => {};
+    const t = setTimeout(() => {
+      stop();
+      resolve(null);
+    }, ms);
+    stop = watchWallets(window, (ws) => {
+      const w = ws.find((x) => x.name === name);
+      if (w) {
+        clearTimeout(t);
+        setTimeout(() => stop());
+        resolve(w);
+      }
+    });
+  });
+}
 
 export type JournalEntry = {
   id: string;
@@ -95,7 +117,11 @@ const journalKey = (owner: string) => `tilt-journal-v1-${owner}`;
 export function useTilt() {
   const [cfg, setCfg] = useState<DemoConfig | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
-  const [wallet, setWallet] = useState<KeyPairSigner | null>(null);
+  const [wallet, setWallet] = useState<TransactionSigner | null>(null);
+  /** "demo" for the built-in key, else the browser wallet's name */
+  const [walletKind, setWalletKind] = useState<string>("demo");
+  const [wallets, setWallets] = useState<StdWallet[]>([]);
+  useEffect(() => watchWallets(window, setWallets), []);
   const [accts, setAccts] = useState<{ t: TiltAccounts; ownerUsdc: Address } | null>(null);
   const [snap, setSnap] = useState<AccountSnapshot | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -126,7 +152,17 @@ export function useTilt() {
           return i < 0 ? 99 : i;
         };
         c.markets = [...c.markets].sort((a, b) => rank(a.symbol) - rank(b.symbol));
-        const w = await demoWallet();
+        // A browser wallet the trader picked before, reconnected silently; else the demo key.
+        let w: TransactionSigner = await demoWallet();
+        const name = chosenWallet();
+        if (name) {
+          const std = await findWallet(name, 2_000);
+          const real = std ? await connectWallet(std, true).catch(() => null) : null;
+          if (real) {
+            w = real;
+            setWalletKind(name);
+          } else chooseWallet(null);
+        }
         const t = await tiltAccounts(w.address, c.mints.phoenix);
         const ownerUsdc = await associatedTokenAddress(w.address, c.mints.usdc);
         setCfg(c);
@@ -327,7 +363,12 @@ export function useTilt() {
     run("onboard", async () => {
       if (!cfg || !wallet || !accts) return;
       const prep = await api.prepare(wallet.address);
-      log({ kind: "info", title: "Demo wallet ready", detail: "SOL for fees, 10,000 fake USDC, Phoenix account owned by the Tilt program created.", signature: prep.signature });
+      log({
+        kind: "info",
+        title: walletKind === "demo" ? "Demo wallet ready" : `${walletKind} ready on the demo network`,
+        detail: "SOL for fees, 10,000 fake USDC, Phoenix account owned by the Tilt program created.",
+        signature: prep.signature,
+      });
       const amount = BigInt(ONBOARD_DEPOSIT_USDC) * USDC;
       const r = await send([
         setComputeUnitLimitIx(400_000),
@@ -603,7 +644,22 @@ export function useTilt() {
   );
 
   const newWallet = () => {
-    forgetWallet();
+    if (walletKind === "demo") forgetWallet();
+    chooseWallet(null);
+    location.reload();
+  };
+
+  /** Switch to a browser wallet (connect asks the wallet now, on the click), or back to the demo key. */
+  const switchWallet = async (w: StdWallet | null) => {
+    if (w) {
+      try {
+        await connectWallet(w);
+      } catch (e) {
+        log({ kind: "error", title: `${w.name}: connection refused`, detail: e instanceof Error ? e.message : String(e) });
+        return;
+      }
+    }
+    chooseWallet(w?.name ?? null);
     location.reload();
   };
 
@@ -622,7 +678,9 @@ export function useTilt() {
     chainClock,
     priceOf,
     preview,
-    actions: { onboard, order, placeLimit, cancelOrder, setTakeProfit, close, closeAll, setStop, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },
+    walletKind,
+    wallets,
+    actions: { switchWallet, onboard, order, placeLimit, cancelOrder, setTakeProfit, close, closeAll, setStop, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },
   };
 }
 
