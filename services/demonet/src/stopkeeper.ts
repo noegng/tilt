@@ -1,8 +1,18 @@
 // The demo network's stop keeper. Cranking is permissionless (anyone could do it, the
 // program only lets a crank reduce risk); this keeper just saves transactions by
-// cranking only when the stop is reached or a trailing stop would move.
+// cranking only when the stop is reached, a take-profit is reached, a trailing stop would
+// move, or its 1R activation is reached.
 
-export type KeeperStop = { long: boolean; triggerUsd: number; trailBps: number; peakUsd: number };
+export type KeeperStop = {
+  long: boolean;
+  triggerUsd: number;
+  trailBps: number;
+  peakUsd: number;
+  /** take-profit price, if any */
+  tpUsd?: number | null;
+  /** trailing starts at this price (null/absent = already trailing) */
+  activateUsd?: number | null;
+};
 
 /** Crank 0.2 % before the trigger: harmless (the program re-checks) and the oracle moves between ticks. */
 const NEAR = 0.002;
@@ -10,18 +20,21 @@ const NEAR = 0.002;
 const STEP = 0.0005;
 
 export function needsCrank(s: KeeperStop, priceUsd: number): boolean {
-  if (s.long) {
-    if (priceUsd <= s.triggerUsd * (1 + NEAR)) return true;
-    if (s.trailBps > 0) {
-      const best = Math.max(s.peakUsd, priceUsd);
-      return best * (1 - s.trailBps / 10_000) > s.triggerUsd * (1 + STEP);
-    }
-    return false;
-  }
-  if (priceUsd >= s.triggerUsd * (1 - NEAR)) return true;
+  const dir = s.long ? 1 : -1;
+  // Stop reached (a long's price at or under it, with the margin).
+  if (dir * (priceUsd - s.triggerUsd * (1 + dir * NEAR)) <= 0) return true;
+  // Take-profit reached.
+  if (s.tpUsd && dir * (priceUsd - s.tpUsd * (1 - dir * NEAR)) >= 0) return true;
   if (s.trailBps > 0) {
-    const best = Math.min(s.peakUsd, priceUsd);
-    return best * (1 + s.trailBps / 10_000) < s.triggerUsd * (1 - STEP);
+    if (s.activateUsd) return dir * (priceUsd - s.activateUsd) >= 0;
+    const best = s.long ? Math.max(s.peakUsd, priceUsd) : Math.min(s.peakUsd, priceUsd);
+    const candidate = best * (1 - (dir * s.trailBps) / 10_000);
+    return dir * (candidate - s.triggerUsd * (1 + dir * STEP)) > 0;
   }
   return false;
+}
+
+/** A limit order is cranked once the price reached it: a buy at or under, a sell at or above. */
+export function orderReached(o: { long: boolean; limitUsd: number }, priceUsd: number): boolean {
+  return o.long ? priceUsd <= o.limitUsd : priceUsd >= o.limitUsd;
 }

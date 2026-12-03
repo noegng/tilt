@@ -15,13 +15,17 @@ import {
   type LiqMap,
   readLiqMap,
   STOPS_ACCOUNT_LEN,
+  ORDERS_ACCOUNT_LEN,
+  ORDERS_DISCRIMINATOR,
+  decodeOrders,
+  crankOrderIx,
   STOPS_DISCRIMINATOR,
   TILT_PROGRAM_ID,
   crankStopIx,
   decodeStops,
   ticksToPrice,
 } from "@tilt/client";
-import { needsCrank } from "./stopkeeper.ts";
+import { needsCrank, orderReached } from "./stopkeeper.ts";
 import { BUILDER_FEE_BPS, CROWD, builderSigner, crowdOrderIx, crowdSetupIxs, crowdSigner, flightInitIx, registerBuilderIx } from "./crowd.ts";
 import { flightBuilderState, flightGlobalState } from "@tilt/client";
 import type { Chain, Sent } from "./chain.ts";
@@ -310,6 +314,7 @@ export class Ops {
       if (!this.feedDown) this.log("price feed unavailable: prices frozen");
       this.feedDown = true;
       await this.crankStops().catch((e) => this.log("stop keeper error", { error: String(e) }));
+      await this.crankOrders().catch((e) => this.log("order keeper error", { error: String(e) }));
       return;
     }
     if (this.feedDown) this.log("price feed back");
@@ -332,6 +337,7 @@ export class Ops {
       }
     });
     await this.crankStops().catch((e) => this.log("stop keeper error", { error: String(e) }));
+    await this.crankOrders().catch((e) => this.log("order keeper error", { error: String(e) }));
     const hp = this.historyPath();
     if (hp && this.priceTicks++ % 6 === 0) writeFileSync(hp, JSON.stringify(this.history.toJSON()));
   }
@@ -363,7 +369,14 @@ export class Ops {
         const m = MARKETS.find((x) => x.assetId === e.assetId);
         if (!m) continue;
         const priceUsd = this.state.prices[m.symbol];
-        const stop = { long: e.long, triggerUsd: ticksToPrice(m, e.triggerTicks), trailBps: e.trailBps, peakUsd: ticksToPrice(m, e.peakTicks) };
+        const stop = {
+          long: e.long,
+          triggerUsd: ticksToPrice(m, e.triggerTicks),
+          trailBps: e.trailBps,
+          peakUsd: ticksToPrice(m, e.peakTicks),
+          tpUsd: e.tpTicks ? ticksToPrice(m, e.tpTicks) : null,
+          activateUsd: e.activateTicks ? ticksToPrice(m, e.activateTicks) : null,
+        };
         if (!needsCrank(stop, priceUsd)) continue;
         const t = await tiltAccounts(owner, MINTS.phoenix);
         const r = await this.serial(() =>
@@ -371,6 +384,49 @@ export class Ops {
         );
         const ev = r.logs.find((l) => l.includes("TILT|v1|STOP|"));
         this.log("stop crank", { owner: owner.slice(0, 6), symbol: m.symbol, ok: r.ok, event: ev?.split("|")[3] ?? null });
+      }
+    }
+  }
+
+  /** Orders whose crank keeps failing in simulation, skipped for a while (key → retry after, ms). */
+  private orderBackoff = new Map<string, number>();
+
+  /**
+   * Limit-order keeper: crank the orders the price reached. The program checks the
+   * mandate at that moment and fills, or cancels the order and records the refusal.
+   */
+  async crankOrders(): Promise<void> {
+    const accounts = (await this.chain.rpc
+      .getProgramAccounts(TILT_PROGRAM_ID, {
+        encoding: "base64",
+        commitment: "confirmed",
+        filters: [
+          { dataSize: BigInt(ORDERS_ACCOUNT_LEN) },
+          { memcmp: { offset: 0n, bytes: Buffer.from(ORDERS_DISCRIMINATOR).toString("base64") as never, encoding: "base64" } },
+        ],
+      })
+      .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
+    for (const a of accounts) {
+      let book;
+      try {
+        book = decodeOrders(Uint8Array.from(Buffer.from(a.account.data[0], "base64")));
+      } catch {
+        continue;
+      }
+      const owner = address(getAddressDecoder().decode(book.owner));
+      for (const e of book.entries) {
+        const m = MARKETS.find((x) => x.assetId === e.assetId);
+        if (!m) continue;
+        const key = `${owner}:${e.index}:${e.createdAt}`;
+        if ((this.orderBackoff.get(key) ?? 0) > Date.now()) continue;
+        if (!orderReached({ long: e.bid, limitUsd: ticksToPrice(m, e.limitTicks) }, this.state.prices[m.symbol])) continue;
+        const t = await tiltAccounts(owner, MINTS.phoenix);
+        const r = await this.serial(() =>
+          this.chain.send([setComputeUnitLimitIx(1_400_000), crankOrderIx(this.key("payer"), t, ENV, m, e.index)], this.key("payer")),
+        );
+        const ev = r.logs.find((l) => l.includes("TILT|v1|ORDER|"));
+        if (!r.ok) this.orderBackoff.set(key, Date.now() + 120_000);
+        this.log("order crank", { owner: owner.slice(0, 6), symbol: m.symbol, ok: r.ok, event: ev?.split("|")[3] ?? null });
       }
     }
   }
