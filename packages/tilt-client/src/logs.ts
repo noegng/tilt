@@ -28,6 +28,10 @@ export const TILT_ERRORS: Record<number, string> = {
   6006: "WrongWithdrawDestination",
   6007: "InvalidMandate",
   6008: "InvalidOrderbook",
+  6009: "StopWrongSide",
+  6010: "StopBeyondMandate",
+  6011: "NoPosition",
+  6012: "InvalidStops",
 };
 
 const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
@@ -106,6 +110,25 @@ export function explainFailure(logs: readonly string[], opts: ExplainOptions = {
     }
     if (code === 6006) {
       return { by: "tilt", code, title: "Withdrawal refused", detail: "Funds can only go to your own wallet." };
+    }
+    if (code === 6010) {
+      return {
+        by: "tilt",
+        code,
+        title: "Stop looser than your mandate",
+        detail: "A stop can be tighter than your daily loss limit, never further from the price.",
+      };
+    }
+    if (code === 6009) {
+      return {
+        by: "tilt",
+        code,
+        title: "Stop on the wrong side of the price",
+        detail: "A long's stop goes below the price, a short's above.",
+      };
+    }
+    if (code === 6011) {
+      return { by: "tilt", code, title: "No position to protect", detail: "Open a position first; its stop comes with it." };
     }
   }
   for (const line of logs) {

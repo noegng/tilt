@@ -1,4 +1,5 @@
-//! The five instructions. Only `owner` ever authorizes anything: no admin key.
+//! The instructions. Only `owner` ever authorizes anything: no admin key. The one
+//! exception, `crank_stop`, can be sent by anyone and can only reduce risk.
 
 use pinocchio::account_info::AccountInfo;
 use pinocchio::instruction::{Seed, Signer};
@@ -15,7 +16,8 @@ use crate::cpi::{
     HawkeyeAccounts, PhoenixCommon, check_program_id, create_pda_account, dynamic_tail, orderbook_info, phoenix_deposit, phoenix_id, phoenix_market_order, phoenix_withdraw, snapshot, token_account_owner_amount, token_transfer, view_asset, dynamic_tail_with_optional, FlightAccounts, FLIGHT_ACCOUNT_COUNT, flight_market_order,
 };
 use crate::error::TiltError;
-use crate::params::{FlowArgs, InitMandateArgs, PlaceOrderArgs, UpdateLimitsArgs};
+use crate::params::{CrankStopArgs, FlowArgs, InitMandateArgs, MarketOrderCpiParams, PlaceOrderArgs, SetStopArgs, UpdateLimitsArgs};
+use crate::stops::{self, Crank, STOPS_DISCRIMINATOR, STOPS_SEED, STOPS_VERSION, StopRefusal, Stops};
 use crate::rules::{self, Verdict};
 use crate::state::{MANDATE_DISCRIMINATOR, MANDATE_VERSION, Mandate};
 
@@ -44,6 +46,16 @@ fn load(
         msg!("tilt: owner must sign");
         return Err(ProgramError::MissingRequiredSignature);
     }
+    load_unsigned(owner, mandate_acc, guard, trader_account)
+}
+
+/// Same checks as `load`, without requiring the owner's signature (for `crank_stop`).
+fn load_unsigned(
+    owner: &AccountInfo,
+    mandate_acc: &AccountInfo,
+    guard: Option<&AccountInfo>,
+    trader_account: Option<&AccountInfo>,
+) -> Result<Loaded, ProgramError> {
     if !mandate_acc.is_owned_by(&crate::ID) || !mandate_acc.is_writable() {
         return Err(TiltError::InvalidMandate.into());
     }
@@ -369,5 +381,213 @@ fn refuse(v: Verdict) -> ProgramResult {
             Err(TiltError::LeverageAboveMandate.into())
         }
         Verdict::Allowed { .. } => Ok(()),
+    }
+}
+
+// ---------------- stops ----------------
+
+fn stop_refused(r: StopRefusal, asset_id: u32, trigger: u64) -> ProgramResult {
+    match r {
+        StopRefusal::WrongSide => {
+            msg!(&format!("TILT|v1|REFUSED|code=6009|asset_id={asset_id}|trigger={trigger}"));
+            msg!("TILT REFUSED: a long's stop must be below the price, a short's above");
+            Err(TiltError::StopWrongSide.into())
+        }
+        StopRefusal::BeyondMandate { cap_ticks } => {
+            msg!(&format!("TILT|v1|REFUSED|code=6010|asset_id={asset_id}|trigger={trigger}|cap={cap_ticks}"));
+            msg!("TILT REFUSED: stop looser than the mandate's daily loss");
+            Err(TiltError::StopBeyondMandate.into())
+        }
+        StopRefusal::NoPosition => {
+            msg!(&format!("TILT|v1|REFUSED|code=6011|asset_id={asset_id}"));
+            Err(TiltError::NoPosition.into())
+        }
+        StopRefusal::BadTrail => Err(TiltError::InvalidStops.into()),
+    }
+}
+
+/// The stops PDA of `owner`, created on first use (owner pays rent).
+fn load_or_create_stops(owner: &AccountInfo, stops_acc: &AccountInfo, create: bool) -> Result<Stops, ProgramError> {
+    let (key, bump) = find_program_address(&[STOPS_SEED, owner.key()], &crate::ID);
+    if &key != stops_acc.key() || !stops_acc.is_writable() {
+        return Err(TiltError::InvalidStops.into());
+    }
+    if stops_acc.is_owned_by(&crate::ID) {
+        let s = Stops::decode(&stops_acc.try_borrow_data()?).ok_or(TiltError::InvalidStops)?;
+        if &s.owner != owner.key() {
+            return Err(TiltError::InvalidStops.into());
+        }
+        return Ok(s);
+    }
+    if !create {
+        return Err(TiltError::InvalidStops.into());
+    }
+    let b = [bump];
+    let seeds = [Seed::from(STOPS_SEED), Seed::from(owner.key().as_ref()), Seed::from(&b)];
+    create_pda_account(owner, stops_acc, Stops::ACCOUNT_LEN, &crate::ID, &[Signer::from(&seeds)])?;
+    Ok(Stops { discriminator: STOPS_DISCRIMINATOR, version: STOPS_VERSION, bump, owner: *owner.key(), ..Default::default() })
+}
+
+fn save_stops(stops_acc: &AccountInfo, s: &Stops) -> ProgramResult {
+    let mut data = stops_acc.try_borrow_mut_data()?;
+    s.encode_into(&mut data).ok_or(ProgramError::AccountDataTooSmall)?;
+    Ok(())
+}
+
+// ---------------- set_stop ----------------
+/// Accounts: phoenix, hawkeye, global_config, owner (s, w: pays rent), mandate (w), guard,
+/// trader_account, perp_asset_map, orderbook, stops (w), system_program,
+/// [global_trader_index..], [active_trader_buffer..]
+pub fn set_stop(accounts: &[AccountInfo], args: &SetStopArgs) -> ProgramResult {
+    const FIXED: usize = 11;
+    let (gti, atb) = dynamic_tail(accounts, FIXED, args.global_trader_index_count, args.active_trader_buffer_count)?;
+    let [phoenix, hawkeye, global_config, owner, mandate_acc, guard, trader_account, perp_asset_map, orderbook, stops_acc, system_program] =
+        &accounts[..FIXED]
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    check_program_id(phoenix, &ix::PHOENIX_PROGRAM_ID, "Phoenix")?;
+    check_program_id(hawkeye, &ix::HAWKEYE_PROGRAM_ID, "Hawkeye")?;
+    if system_program.key() != &crate::cpi::SYSTEM_PROGRAM_ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let Loaded { mut mandate } = load(owner, mandate_acc, Some(guard), Some(trader_account))?;
+    let t = now()?;
+    rules::apply_pending(&mut mandate, t);
+    let (asset_id, tick_size) = orderbook_info(orderbook)?;
+    let mut s = load_or_create_stops(owner, stops_acc, true)?;
+
+    if args.trigger_ticks == 0 {
+        if let Some(e) = s.find(asset_id) {
+            e.active = 0;
+        }
+        save_stops(stops_acc, &s)?;
+        msg!(&format!("TILT|v1|STOP|event=removed|asset_id={asset_id}"));
+        return Ok(());
+    }
+
+    let h = HawkeyeAccounts { hawkeye, phoenix, global_config, gti, atb, perp_asset_map, trader_account };
+    let a = view_asset(&h, asset_id)?;
+    if a.base_lots == 0 {
+        return stop_refused(StopRefusal::NoPosition, asset_id, args.trigger_ticks);
+    }
+    let long = a.base_lots > 0;
+    let mark = a.mark_price_ticks;
+    let tracked = mandate.tracked;
+    let pre = snapshot(&h, &tracked[..mandate.tracked_count as usize])?;
+    let cap = stops::mandate_cap_ticks(&mandate, t, pre.equity, a.base_lots, mark, tick_size);
+    if let Err(r) = stops::validate(long, args.trigger_ticks, mark, cap, args.trail_bps) {
+        return stop_refused(r, asset_id, args.trigger_ticks);
+    }
+    let e = s.slot(asset_id).ok_or(TiltError::InvalidStops)?;
+    *e = stops::StopEntry {
+        asset_id,
+        active: 1,
+        long: long as u8,
+        trigger_ticks: args.trigger_ticks,
+        trail_bps: args.trail_bps,
+        peak_ticks: mark,
+        reason: args.reason,
+    };
+    save_stops(stops_acc, &s)?;
+    msg!(&format!(
+        "TILT|v1|STOP|event=set|asset_id={asset_id}|trigger={}|trail_bps={}|mark={mark}|cap={}|reason={}",
+        args.trigger_ticks,
+        args.trail_bps,
+        cap.unwrap_or(0),
+        args.reason
+    ));
+    Ok(())
+}
+
+// ---------------- crank_stop ----------------
+/// Anyone can send it. Accounts: phoenix, hawkeye, log_authority, global_config (w),
+/// cranker (s), owner, mandate (w), guard, trader_account (w), perp_asset_map (w),
+/// orderbook (w), spline_collection (w), stops (w), [global_trader_index..], [active_trader_buffer..]
+pub fn crank_stop(accounts: &[AccountInfo], args: &CrankStopArgs) -> ProgramResult {
+    const FIXED: usize = 13;
+    let (gti, atb) = dynamic_tail(accounts, FIXED, args.global_trader_index_count, args.active_trader_buffer_count)?;
+    let [phoenix, hawkeye, log_authority, global_config, cranker, owner, mandate_acc, guard, trader_account, perp_asset_map, orderbook, spline, stops_acc] =
+        &accounts[..FIXED]
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    if !cranker.is_signer() {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    check_program_id(phoenix, &ix::PHOENIX_PROGRAM_ID, "Phoenix")?;
+    check_program_id(hawkeye, &ix::HAWKEYE_PROGRAM_ID, "Hawkeye")?;
+    let Loaded { mandate } = load_unsigned(owner, mandate_acc, Some(guard), Some(trader_account))?;
+    let mut s = load_or_create_stops(owner, stops_acc, false)?;
+    let (asset_id, tick_size) = orderbook_info(orderbook)?;
+    let h = HawkeyeAccounts { hawkeye, phoenix, global_config, gti, atb, perp_asset_map, trader_account };
+    let a = view_asset(&h, asset_id)?;
+    let Some(e) = s.find(asset_id) else {
+        msg!(&format!("TILT|v1|STOP|event=none|asset_id={asset_id}"));
+        return Ok(());
+    };
+    let mark = a.mark_price_ticks;
+    match stops::crank(e, a.base_lots, mark) {
+        Crank::Cleared => {
+            save_stops(stops_acc, &s)?;
+            msg!(&format!("TILT|v1|STOP|event=cleared|asset_id={asset_id}"));
+            Ok(())
+        }
+        Crank::Kept { trigger_ticks, moved } => {
+            save_stops(stops_acc, &s)?;
+            msg!(&format!(
+                "TILT|v1|STOP|event={}|asset_id={asset_id}|trigger={trigger_ticks}|mark={mark}",
+                if moved { "trail" } else { "kept" }
+            ));
+            Ok(())
+        }
+        Crank::Hit { trigger_ticks } => {
+            // Close the whole position, reduce-only, at most 3 % worse than the mark.
+            let lots = a.base_lots.unsigned_abs();
+            let long = a.base_lots > 0;
+            let (side, price_in_ticks, num_quote_lots) = if long {
+                (Side::Ask, Some((mark.saturating_mul(97) / 100).max(1)), None)
+            } else {
+                let limit = mark.saturating_mul(103) / 100;
+                (Side::Bid, None, Some((limit + 1).saturating_mul(tick_size).saturating_mul(lots)))
+            };
+            let order = MarketOrderCpiParams {
+                side,
+                price_in_ticks,
+                num_base_lots: lots,
+                num_quote_lots,
+                min_base_lots_to_fill: 0,
+                min_quote_lots_to_fill: 0,
+                self_trade_behavior: ix::types::SelfTradeBehavior::CancelProvide,
+                match_limit: None,
+                client_order_id: 0x5709,
+                last_valid_slot: None,
+                order_flags: OrderFlags::ReduceOnly,
+                cancel_existing: false,
+                global_trader_index_count: args.global_trader_index_count,
+                active_trader_buffer_count: args.active_trader_buffer_count,
+            };
+            let bump = [mandate.guard_bump];
+            let seeds = [Seed::from(GUARD_SEED), Seed::from(owner.key().as_ref()), Seed::from(&bump)];
+            let common = PhoenixCommon { phoenix, log_authority, global_config, guard, trader_account, gti, atb };
+            phoenix_market_order(&common, perp_asset_map, orderbook, spline, &order, &[Signer::from(&seeds)])?;
+            let after = view_asset(&h, asset_id)?;
+            // Never more risk than before (reduce-only already guarantees it; checked anyway).
+            if after.base_lots.unsigned_abs() > lots || (after.base_lots != 0 && (after.base_lots > 0) != long) {
+                return Err(TiltError::InvalidStops.into());
+            }
+            let left = after.base_lots.unsigned_abs();
+            if let Some(e) = s.find(asset_id) {
+                if left == 0 {
+                    e.active = 0;
+                }
+            }
+            save_stops(stops_acc, &s)?;
+            msg!(&format!(
+                "TILT|v1|STOP|event=hit|asset_id={asset_id}|trigger={trigger_ticks}|mark={mark}|closed_lots={}|left_lots={left}",
+                lots - left
+            ));
+            Ok(())
+        }
     }
 }

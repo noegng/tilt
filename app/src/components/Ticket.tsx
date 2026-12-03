@@ -1,12 +1,16 @@
-import { Side } from "@tilt/client";
+import { Side, StopReason, capAfterOrder, suggestStop } from "@tilt/client";
 import { useEffect, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
-import type { Tilt } from "../useTilt.ts";
+import { STOP_REASON_TEXT, type StopPlan, type Tilt } from "../useTilt.ts";
+import { api, type Candle } from "../lib/api.ts";
+import type { LiqMap as LiqMapData } from "@tilt/client";
 
 const MULTIPLES = [1, 3, 5, 10, 20];
 
-export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: string; onProjected: (liqUsd: number | null) => void }) {
+export type TicketPreview = { liqUsd: number | null; stopUsd: number | null };
+
+export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: string; onProjected: (p: TicketPreview) => void }) {
   const cfg = tilt.cfg!;
   const s = tilt.snap!;
   const m = s.mandate!;
@@ -70,7 +74,76 @@ export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: stri
   const f = fresh?.funding ?? null;
 
   const projected = v && v.ok ? (v.liquidationUsd ?? null) : null;
-  useEffect(() => onProjected(projected), [projected, onProjected]);
+
+  // ---- the stop that comes with the order ----
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [liq, setLiq] = useState<LiqMapData | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      api.candles(symbol).then((r) => alive && setCandles(r.candles)).catch(() => undefined);
+      api.liqmap(symbol).then((d) => alive && setLiq(d)).catch(() => undefined);
+    };
+    load();
+    const id = setInterval(load, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [symbol]);
+  const [autoStop, setAutoStop] = useState(true);
+  const [trailing, setTrailing] = useState(true);
+  const [manual, setManual] = useState<string | null>(null);
+  const sizeNow = pos?.size ?? 0;
+  const sizeAfter = p > 0 ? sizeNow + (side === Side.Bid ? 1 : -1) * (notional / p) : 0;
+  const longAfter = sizeAfter > 0;
+  const opensOrAdds = increases && Math.abs(sizeAfter) > 1e-9;
+  const base = m.dayIndex === today ? Number(m.dayStartEquity + m.dayNetFlows) / 1e6 : equity;
+  const costs = fee + (q?.slippageBps ? (notional * q.slippageBps) / 10_000 : 0) + (cfg.flightBuilder ? (notional * cfg.flightBuilder.feeBps) / 10_000 : 0);
+  const capRaw = capAfterOrder({ baseUsd: base, equityAfterUsd: equity - costs, maxDailyLossBps: m.active.maxDailyLossBps, sizeAfter, markUsd: p });
+  // A hair inside our estimate, so the program's own cap (computed after the fill) accepts it.
+  const cap = capRaw === null ? null : capRaw * (longAfter ? 1.0015 : 0.9985);
+  const suggestion =
+    opensOrAdds && p > 0
+      ? suggestStop({
+          long: longAfter,
+          markUsd: p,
+          candles,
+          liquidations: (liq?.positions ?? []).map((x) => ({ long: x.long, valueUsd: x.valueUsd, liqUsd: x.liqUsd })),
+          capUsd: cap,
+        })
+      : null;
+  const manualN = manual === null ? null : Number(manual);
+  const stopPrice = manualN ?? suggestion?.priceUsd ?? null;
+  const stopProblem =
+    manualN === null || !suggestion
+      ? null
+      : !(manualN > 0)
+        ? "Enter a price"
+        : longAfter
+          ? manualN >= p ? "A long's stop goes below the price" : cap && manualN < cap ? `Looser than your mandate: lowest ${price(cap)}` : null
+          : manualN <= p ? "A short's stop goes above the price" : cap && manualN > cap ? `Looser than your mandate: highest ${price(cap)}` : null;
+  const plan: StopPlan | null =
+    autoStop && suggestion && stopPrice && !stopProblem
+      ? {
+          priceUsd: stopPrice,
+          trailBps: trailing ? Math.max(10, Math.round((Math.abs(p - stopPrice) / p) * 10_000)) : 0,
+          reason: manualN !== null ? StopReason.Manual : suggestion.reason,
+        }
+      : null;
+  const stopWhy = !suggestion
+    ? ""
+    : manualN !== null
+      ? "set by you"
+      : suggestion.reason === StopReason.Volatility
+        ? suggestion.atrUsd
+          ? `1.5 × the 15-min volatility (${price(suggestion.atrUsd)})`
+          : "1% (not enough history for volatility yet)"
+        : suggestion.reason === StopReason.LiquidationCluster && suggestion.cluster
+          ? `just before ${usd(suggestion.cluster.valueUsd, 0)} of ${longAfter ? "long" : "short"} liquidations at ${price(suggestion.cluster.liqUsd)}`
+          : "your mandate's daily loss limit (a stop can be tighter, never looser)";
+  const planned = plan?.priceUsd ?? null;
+  useEffect(() => onProjected({ liqUsd: projected, stopUsd: planned }), [projected, planned, onProjected]);
 
   const label = `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`;
   const busy = tilt.busy === `order-${symbol}`;
@@ -113,6 +186,47 @@ export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: stri
             ))}
           </div>
         </div>
+
+        {opensOrAdds ? (
+          <div className="stop-box">
+            <div className="stop-head">
+              <label className="check">
+                <input type="checkbox" checked={autoStop} onChange={(e) => setAutoStop(e.target.checked)} />
+                Stop-loss
+              </label>
+              {autoStop ? (
+                <label className="check muted">
+                  <input type="checkbox" checked={trailing} onChange={(e) => setTrailing(e.target.checked)} />
+                  Trailing
+                </label>
+              ) : null}
+            </div>
+            {autoStop && suggestion ? (
+              <>
+                <div className="stop-line">
+                  <input
+                    className="stop-input"
+                    inputMode="decimal"
+                    aria-label="Stop price"
+                    value={manual ?? suggestion.priceUsd.toFixed(p >= 1000 ? 0 : 2)}
+                    onChange={(e) => setManual(e.target.value)}
+                  />
+                  <span className="muted small">
+                    {stopPrice ? `${(((stopPrice - p) / p) * 100).toFixed(2)}%` : ""}
+                    {plan?.trailBps ? ` · follows the price at this distance` : ""}
+                  </span>
+                  {manual !== null ? (
+                    <button className="link-btn" onClick={() => setManual(null)}>
+                      Auto
+                    </button>
+                  ) : null}
+                </div>
+                <div className={`small ${stopProblem ? "bad" : "muted"}`}>{stopProblem ?? `Why here: ${stopWhy}`}</div>
+              </>
+            ) : null}
+            {!autoStop ? <div className="small muted">No stop: only your mandate's daily lock protects this position.</div> : null}
+          </div>
+        ) : null}
 
         <div className="before">
           <h3>Before you click</h3>
@@ -246,7 +360,7 @@ export function Ticket({ tilt, symbol, onProjected }: { tilt: Tilt; symbol: stri
         <button
           className={`primary big ${side === Side.Bid ? "long" : "short"}`}
           disabled={!!tilt.busy || !p || equity <= 0}
-          onClick={() => tilt.actions.order(symbol, side, notional, label)}
+          onClick={() => tilt.actions.order(symbol, side, notional, label, opensOrAdds ? plan : null)}
         >
           {busy ? "Sending…" : label}
         </button>

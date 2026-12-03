@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { type Position, StopReason, lockPriceUsd } from "@tilt/client";
 import { lev, price, qty, usd } from "../lib/format.ts";
-import type { Tilt } from "../useTilt.ts";
+import { STOP_REASON_TEXT, type Tilt } from "../useTilt.ts";
 
 export function AccountCard({ tilt }: { tilt: Tilt }) {
   const s = tilt.snap!;
@@ -51,51 +52,143 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
 
 export function Positions({ tilt }: { tilt: Tilt }) {
   const s = tilt.snap!;
-  if (s.positions.length === 0) {
-    return (
-      <section className="card">
+  const busy = !!tilt.busy;
+  return (
+    <section className="card positions">
+      <div className="card-head">
         <h2>Positions</h2>
-        <p className="muted">No open position.</p>
-      </section>
+        {s.positions.length > 0 ? (
+          <button className="small-btn" disabled={busy} onClick={() => tilt.actions.closeAll()}>
+            {tilt.busy === "close-all" ? "Closing…" : "Close all"}
+          </button>
+        ) : null}
+      </div>
+      {s.positions.length === 0 ? (
+        <p className="muted">No open position. Your next order comes with its stop.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th className="num">Size</th>
+                <th className="num">Entry</th>
+                <th className="num">Mark</th>
+                <th className="num">PnL</th>
+                <th className="num">Liquidation</th>
+                <th>Stop</th>
+                <th className="num">Close</th>
+              </tr>
+            </thead>
+            <tbody>
+              {s.positions.map((p) => (
+                <tr key={p.market.symbol}>
+                  <td>
+                    <span className={`side ${p.size > 0 ? "long" : "short"}`}>{p.size > 0 ? "Long" : "Short"}</span> {p.market.symbol}
+                  </td>
+                  <td className="num">{qty(Math.abs(p.size), p.market.baseLotDecimals)}</td>
+                  <td className="num">{price(p.entryUsd)}</td>
+                  <td className="num">{price(p.markUsd)}</td>
+                  <td className={`num ${p.pnlUsd < 0 ? "bad" : "good"}`}>{usd(p.pnlUsd)}</td>
+                  <td className="num">{p.liquidationUsd ? price(p.liquidationUsd) : "—"}</td>
+                  <td>
+                    <StopCell tilt={tilt} p={p} />
+                  </td>
+                  <td className="num">
+                    <div className="close-btns">
+                      {[0.25, 0.5].map((f) => (
+                        <button key={f} className="small-btn ghost" disabled={busy} onClick={() => tilt.actions.close(p, f)}>
+                          {f * 100}%
+                        </button>
+                      ))}
+                      <button className="small-btn" disabled={busy} onClick={() => tilt.actions.close(p)}>
+                        {tilt.busy === `close-${p.market.symbol}` ? "…" : "Close"}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StopCell({ tilt, p }: { tilt: Tilt; p: Position }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const long = p.size > 0;
+  const cap = lockPriceUsd(tilt.snap!, p, tilt.now, tilt.cfg!.daySecs);
+  const busy = !!tilt.busy;
+  const n = Number(value);
+  const problem = !editing
+    ? null
+    : !(n > 0)
+      ? "Enter a price"
+      : long ? (n >= p.markUsd ? "A long's stop goes below the price" : cap && n < cap ? `Looser than your mandate (lowest ${price(cap)})` : null)
+        : n <= p.markUsd ? "A short's stop goes above the price" : cap && n > cap ? `Looser than your mandate (highest ${price(cap)})` : null;
+
+  if (editing) {
+    return (
+      <div className="stop-edit">
+        <input value={value} onChange={(e) => setValue(e.target.value)} inputMode="decimal" aria-label="Stop price" autoFocus />
+        <button
+          className="small-btn"
+          disabled={busy || !!problem}
+          onClick={() => {
+            const trailBps = p.stop?.trailBps ? Math.max(10, Math.round((Math.abs(p.markUsd - n) / p.markUsd) * 10_000)) : 0;
+            tilt.actions.setStop(p, { priceUsd: n, trailBps, reason: StopReason.Manual });
+            setEditing(false);
+          }}
+        >
+          Set
+        </button>
+        <button className="small-btn ghost" onClick={() => setEditing(false)}>
+          Cancel
+        </button>
+        {problem ? <div className="stop-problem small">{problem}</div> : null}
+      </div>
     );
   }
+  if (!p.stop) {
+    return (
+      <button
+        className="small-btn ghost"
+        disabled={busy}
+        onClick={() => {
+          setValue(cap ? cap.toFixed(2) : "");
+          setEditing(true);
+        }}
+      >
+        Add stop
+      </button>
+    );
+  }
+  const dist = ((p.stop.triggerUsd - p.markUsd) / p.markUsd) * 100;
   return (
-    <section className="card">
-      <h2>Positions</h2>
-      <div className="table-wrap">
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Market</th>
-            <th>Size</th>
-            <th>Entry</th>
-            <th>Mark</th>
-            <th>PnL</th>
-            <th>Liquidation</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {s.positions.map((p) => (
-            <tr key={p.market.symbol}>
-              <td>
-                <span className={`side ${p.size > 0 ? "long" : "short"}`}>{p.size > 0 ? "Long" : "Short"}</span> {p.market.symbol}
-              </td>
-              <td className="num">{qty(Math.abs(p.size), p.market.baseLotDecimals)}</td>
-              <td className="num">{price(p.entryUsd)}</td>
-              <td className="num">{price(p.markUsd)}</td>
-              <td className={`num ${p.pnlUsd < 0 ? "bad" : "good"}`}>{usd(p.pnlUsd)}</td>
-              <td className="num">{p.liquidationUsd ? price(p.liquidationUsd) : "—"}</td>
-              <td>
-                <button className="small-btn" disabled={!!tilt.busy} onClick={() => tilt.actions.close(p)}>
-                  {tilt.busy === `close-${p.market.symbol}` ? "…" : "Close"}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      </div>
-    </section>
+    <div className="stop-cell">
+      <span className="stop-price">{price(p.stop.triggerUsd)}</span>
+      <span className="muted small">
+        {dist.toFixed(1)}% · {STOP_REASON_TEXT[p.stop.reason]}
+        {p.stop.trailBps ? ` · trails ${(p.stop.trailBps / 100).toFixed(1)}%` : ""}
+      </span>
+      <span className="stop-actions">
+        <button
+          className="link-btn"
+          disabled={busy}
+          onClick={() => {
+            setValue(p.stop!.triggerUsd.toFixed(2));
+            setEditing(true);
+          }}
+        >
+          Move
+        </button>
+        <button className="link-btn" disabled={busy} onClick={() => tilt.actions.setStop(p, null)}>
+          Remove
+        </button>
+      </span>
+    </div>
   );
 }

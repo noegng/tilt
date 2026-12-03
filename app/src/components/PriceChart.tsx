@@ -27,6 +27,9 @@ export type ChartLevels = {
   projected: number | null;
   /** price at which today's loss reaches your mandate's limit */
   lock: number | null;
+  /** your stop on this market, and the one the order in the ticket would place */
+  stop: number | null;
+  plannedStop: number | null;
 };
 
 /**
@@ -149,7 +152,7 @@ export function PriceChart({ symbol, live, levels }: { symbol: string; live: num
   }, [symbol]);
 
   // Your levels, drawn on the price axis.
-  const { mine, projected, lock } = levels;
+  const { mine, projected, lock, stop, plannedStop } = levels;
   useEffect(() => {
     const s = series.current;
     if (!s) return;
@@ -159,16 +162,18 @@ export function PriceChart({ symbol, live, levels }: { symbol: string; live: num
       if (p && p > 0) lines.current.push(s.createPriceLine({ price: p, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
     };
     add(lock, "#a9c8ff", "mandate locks the day", LineStyle.Solid);
+    add(stop, "#d9a54e", "stop", LineStyle.Solid);
+    if (plannedStop && (!stop || Math.abs(plannedStop - stop) / plannedStop > 0.001)) add(plannedStop, "#d9a54e", "stop with this order", LineStyle.Dashed);
     add(mine, "#e5484d", "your liquidation", LineStyle.Solid);
     if (projected && (!mine || Math.abs(projected - mine) / projected > 0.001))
       add(projected, "#e5484d", "after this order", LineStyle.Dashed);
     // The mandate's line always fits on screen; a liquidation only when it is near (else the candles flatten).
     const near = (p: number | null) => !!p && p > 0 && live > 0 && Math.abs(p / live - 1) < 0.08;
-    extra.current = [lock, near(mine) ? mine : null, near(projected) ? projected : null].filter((x): x is number => !!x && x > 0);
+    extra.current = [lock, stop, plannedStop, near(mine) ? mine : null, near(projected) ? projected : null].filter((x): x is number => !!x && x > 0);
     chart.current?.priceScale("right").applyOptions({ autoScale: true });
     redraw((x) => x + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mine, projected, lock, symbol]);
+  }, [mine, projected, lock, stop, plannedStop, symbol]);
   const far = (p: number | null) => (p && live > 0 && Math.abs(p / live - 1) >= 0.08 ? p : null);
   const farMine = far(mine);
   const farProjected = far(projected);

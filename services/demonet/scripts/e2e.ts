@@ -25,6 +25,10 @@ import {
   viewLiquidation,
   fundingSummary,
   setComputeUnitLimitIx,
+  setStopIx,
+  StopReason,
+  decodeStops,
+  viewAsset,
   tiltAccounts,
   withdrawIx,
 } from "@tilt/client";
@@ -194,6 +198,48 @@ if (cfg.flightBuilder) {
 {
   const u = await api<{ visitors: { wallets: number }; ours: { wallets: number; mandates: number } }>("/usage");
   check("usage counts this run as ours, not as a visitor", u.ours.wallets >= 1, `visitors ${u.visitors.wallets} wallets · ours ${u.ours.wallets} wallets / ${u.ours.mandates} mandates`);
+}
+
+// 10. Stops: Lea opens a 2x BTC long with its stop in the same transaction, 1 % below.
+// BTC drops 1.3 %: the demo network's keeper (anyone could) cranks it, the program closes her.
+{
+  const lea: KeyPairSigner = await generateKeyPairSigner();
+  const prepL = await api<{ ownerUsdc: string }>("/prepare", { owner: lea.address });
+  const tl = await tiltAccounts(lea.address, cfg.mints.phoenix);
+  const lim = { ...limits, markets: [btc.assetId] };
+  const on = await chain.send(
+    [setComputeUnitLimitIx(400_000), initMandateIx(lea, tl, lim), emberDepositIx(lea, cfg, prepL.ownerUsdc as never, tl.ownerToken, amount), depositIx(lea, tl, cfg.env, amount)],
+    lea,
+  );
+  check("Lea: mandate + deposit", on.ok, link(on));
+  const pb = (await prices()).BTC;
+  const lots = BigInt(Math.floor((2_000 / pb) * 10 ** btc.baseLotDecimals));
+  const stopTicks = priceToTicks(btc, pb * 0.99);
+  const withStop = await chain.send(
+    [
+      setComputeUnitLimitIx(1_400_000),
+      placeMarketOrderIx(lea, tl, cfg.env, btc, marketOrder(btc, Side.Bid, lots, pb * 1.01)),
+      setStopIx(lea, tl, cfg.env, btc, { triggerTicks: stopTicks, trailBps: 0, reason: StopReason.Volatility }),
+    ],
+    lea,
+  );
+  const setEv = parseTiltEvents(withStop.logs).find((e) => e.kind === "STOP");
+  check("order + stop in one transaction", withStop.ok && setEv?.fields.event === "set", `stop ${setEv?.fields.trigger} ticks, mandate cap ${setEv?.fields.cap} — ${link(withStop)}`);
+  const loose = await chain.send(
+    [setComputeUnitLimitIx(400_000), setStopIx(lea, tl, cfg.env, btc, { triggerTicks: priceToTicks(btc, pb * 0.9), trailBps: 0, reason: StopReason.Manual })],
+    lea,
+    { skipPreflight: true },
+  );
+  check("a stop looser than the mandate is refused (6010)", !loose.ok && explainFailure(loose.logs).code === 6010, link(loose));
+  await api("/price", { symbol: "BTC", pct: -1.3 });
+  let left = 1n;
+  for (let i = 0; i < 12 && left !== 0n; i++) {
+    await sleep(5_000);
+    left = (await viewAsset(rpc, cfg.env, tl.traderAccount, btc.assetId, lea.address)).baseLots;
+  }
+  const st = decodeStops((await chain.data(tl.stops))!);
+  check("keeper cranked the stop: position closed, stop cleared", left === 0n && st.entries.length === 0, `base lots left ${left}`);
+  await api("/price", { symbol: "BTC", pct: Number(((1 / (1 - 0.013) - 1) * 100).toFixed(4)) });
 }
 
 // Leave the market where we found it.

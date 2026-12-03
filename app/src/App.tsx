@@ -7,7 +7,7 @@ import { MandateCard } from "./components/MandateCard.tsx";
 import { Onboarding } from "./components/Onboarding.tsx";
 import { MarketBar } from "./components/MarketBar.tsx";
 import { PriceChart } from "./components/PriceChart.tsx";
-import { Ticket } from "./components/Ticket.tsx";
+import { Ticket, type TicketPreview } from "./components/Ticket.tsx";
 import { short } from "./lib/format.ts";
 import { useTilt } from "./useTilt.ts";
 
@@ -21,7 +21,11 @@ export function App() {
   }, [hasMandate]);
   const [symbol, setSymbol] = useState("SOL");
   const [projected, setProjected] = useState<number | null>(null);
-  const onProjected = useCallback((x: number | null) => setProjected(x), []);
+  const [plannedStop, setPlannedStop] = useState<number | null>(null);
+  const onProjected = useCallback((x: TicketPreview) => {
+    setProjected(x.liqUsd);
+    setPlannedStop(x.stopUsd);
+  }, []);
   const pos = tilt.snap?.positions.find((x) => x.market.symbol === symbol) ?? null;
   const lock = tilt.snap?.mandate && tilt.cfg ? lockPriceUsd(tilt.snap, pos, tilt.now, tilt.cfg.daySecs) : null;
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
@@ -63,18 +67,16 @@ export function App() {
                 <PriceChart
                   symbol={symbol}
                   live={tilt.priceOf(symbol)}
-                  levels={{ mine: pos?.liquidationUsd ?? null, projected, lock }}
+                  levels={{ mine: pos?.liquidationUsd ?? null, projected, lock, stop: pos?.stop?.triggerUsd ?? null, plannedStop }}
                 />
               </section>
-              <div className="below">
-                <Positions tilt={tilt} />
-                <Journal tilt={tilt} />
-              </div>
+              <Positions tilt={tilt} />
             </div>
             <div className="col side-col">
               <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} />
               <MandateCard tilt={tilt} />
               <AccountCard tilt={tilt} />
+              <Journal tilt={tilt} />
             </div>
           </main>
           <DemoPanel tilt={tilt} />

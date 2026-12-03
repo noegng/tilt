@@ -48,6 +48,16 @@ fn write_contract_fixtures() {
     let ixs = order_ix(&c, &t, t.owner, "SOL", Side::Bid, 500, 160.0, OrderFlags::None);
     let (_, refused_logs) = send(&mut c, ixs).expect_err("refused");
     let refused_line = tilt_line(&refused_logs, "REFUSED").to_string();
+    // A trailing stop on the SOL long, then a crank above it.
+    let stop_ix = set_stop_ix(&c, &t, t.owner, "SOL", price_ticks(&c, "SOL", 149.5), 150);
+    let stop_ok = send(&mut c, vec![stop_ix.clone()]).unwrap_or_else(|(e, l)| panic!("{e}\n{}", l.join("\n")));
+    let stop_line = tilt_line(&stop_ok.logs, "STOP|event=set").to_string();
+    let crank_ixs = crank_stop_ix(&c, &t, c.actor_pubkey("taker0"), "SOL");
+    let crank_ok = send(&mut c, crank_ixs.clone()).unwrap_or_else(|(e, l)| panic!("{e}\n{}", l.join("\n")));
+    let crank_line = tilt_line(&crank_ok.logs, "STOP|event=").to_string();
+    let stops_data = c.account_data(&stops_of(&t.owner));
+    let st = stops(&c, &t);
+    let e0 = st.entries.iter().find(|e| e.active == 1).copied().expect("active stop");
 
     let examples = [
         ix_json("init_mandate", &init_mandate_ix(&t, t.owner, l)),
@@ -75,6 +85,8 @@ fn write_contract_fixtures() {
             ]);
             ix
         }),
+        ix_json("set_stop", &stop_ix),
+        ix_json("crank_stop", &crank_ixs[1]),
     ]
     .join(",\n    ");
     let builder = c.actor("splineTrader");
@@ -85,20 +97,25 @@ fn write_contract_fixtures() {
     let json = format!(
         r#"{{
   "programId": "{program}",
-  "seeds": {{ "guard": "tilt", "mandate": "mandate", "phoenixTrader": "trader", "traderSchema": [0, 0] }},
+  "seeds": {{ "guard": "tilt", "mandate": "mandate", "stops": "stops", "phoenixTrader": "trader", "traderSchema": [0, 0] }},
   "daySecs": {day},
   "discriminantsBase64": {{
     "init_mandate": "{t1}", "deposit": "{t2}", "place_market_order": "{t3}",
-    "withdraw": "{t4}", "update_limits": "{t5}"
+    "withdraw": "{t4}", "update_limits": "{t5}", "set_stop": "{t6}", "crank_stop": "{t7}"
   }},
   "errors": {{
     "6001": "LeverageAboveMandate", "6002": "DailyLossLocked", "6003": "MarketNotAllowed",
     "6004": "InvalidLimits", "6005": "HawkeyeDecode", "6006": "WrongWithdrawDestination",
-    "6007": "InvalidMandate", "6008": "InvalidOrderbook"
+    "6007": "InvalidMandate", "6008": "InvalidOrderbook", "6009": "StopWrongSide",
+    "6010": "StopBeyondMandate", "6011": "NoPosition", "6012": "InvalidStops"
   }},
   "assetIds": {{ "BTC": {btc}, "ETH": {eth}, "SOL": {sol} }},
   "owner": "{owner}",
-  "derived": {{ "guard": "{guard}", "mandate": "{mandate}", "traderAccount": "{trader}", "guardToken": "{gtok}" }},
+  "derived": {{ "guard": "{guard}", "mandate": "{mandate}", "stops": "{stopsk}", "traderAccount": "{trader}", "guardToken": "{gtok}" }},
+  "stopsAccount": {{
+    "serializedLen": {sslen}, "accountLen": {salen}, "dataBase64": "{sdata}",
+    "decoded": {{ "bump": {sbump}, "entry": {{ "assetId": {ea}, "active": {eact}, "long": {elong}, "triggerTicks": {etrig}, "trailBps": {etrail}, "peakTicks": {epeak}, "reason": {ereason} }} }}
+  }},
   "mandateAccount": {{
     "serializedLen": {slen}, "accountLen": {alen}, "dataBase64": "{mdata}",
     "decoded": {{
@@ -108,7 +125,7 @@ fn write_contract_fixtures() {
     }}
   }},
   "flightBuilder": {{ "authority": "{bauth}", "traderAccount": "{btrader}" }},
-  "logs": {{ "ok": {ok}, "refused": {refused} }},
+  "logs": {{ "ok": {ok}, "refused": {refused}, "stopSet": {stopset}, "stopCrank": {stopcrank} }},
   "instructions": [
     {examples}
   ]
@@ -123,6 +140,22 @@ fn write_contract_fixtures() {
         t3 = tag(tags::PLACE_MARKET_ORDER),
         t4 = tag(tags::WITHDRAW),
         t5 = tag(tags::UPDATE_LIMITS),
+        t6 = tag(tags::SET_STOP),
+        t7 = tag(tags::CRANK_STOP),
+        stopsk = stops_of(&t.owner),
+        sslen = tilt::stops::Stops::SERIALIZED_LEN,
+        salen = tilt::stops::Stops::ACCOUNT_LEN,
+        sdata = b64(&stops_data),
+        sbump = st.bump,
+        ea = e0.asset_id,
+        eact = e0.active,
+        elong = e0.long,
+        etrig = e0.trigger_ticks,
+        etrail = e0.trail_bps,
+        epeak = e0.peak_ticks,
+        ereason = e0.reason,
+        stopset = serde_like(&stop_line),
+        stopcrank = serde_like(&crank_line),
         eth = asset_id(&c, "ETH"),
         owner = t.owner,
         guard = t.guard,

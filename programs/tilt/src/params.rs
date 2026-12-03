@@ -47,6 +47,24 @@ pub struct UpdateLimitsArgs {
     pub limits: Limits,
 }
 
+#[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
+pub struct SetStopArgs {
+    /// Phoenix price ticks; 0 = remove the stop on this market.
+    pub trigger_ticks: u64,
+    /// 0 = fixed; otherwise trailing distance from the best price, in bps.
+    pub trail_bps: u16,
+    /// Why this level (see `stops::reason`), for display only.
+    pub reason: u8,
+    pub global_trader_index_count: u8,
+    pub active_trader_buffer_count: u8,
+}
+
+#[derive(Debug, Clone, Copy, BorshDeserialize, BorshSerialize)]
+pub struct CrankStopArgs {
+    pub global_trader_index_count: u8,
+    pub active_trader_buffer_count: u8,
+}
+
 /// Anchor-style instruction tags: sha256("global:<name>")[..8].
 pub mod tags {
     pub const INIT_MANDATE: &str = "global:init_mandate";
@@ -54,4 +72,6 @@ pub mod tags {
     pub const PLACE_MARKET_ORDER: &str = "global:place_market_order";
     pub const WITHDRAW: &str = "global:withdraw";
     pub const UPDATE_LIMITS: &str = "global:update_limits";
+    pub const SET_STOP: &str = "global:set_stop";
+    pub const CRANK_STOP: &str = "global:crank_stop";
 }

@@ -30,6 +30,9 @@ import {
   associatedTokenAddress,
   sendTx,
   setComputeUnitLimitIx,
+  setStopIx,
+  StopReason,
+  ticksToPrice,
   tiltAccounts,
   updateLimitsIx,
   withdrawIx,
@@ -52,6 +55,25 @@ export type JournalEntry = {
 
 const USDC = 1_000_000n;
 export const ONBOARD_DEPOSIT_USDC = 1_000;
+
+/** A stop to place with an order, or on an open position. */
+export type StopPlan = { priceUsd: number; trailBps: number; reason: number };
+
+export const STOP_REASON_TEXT: Record<number, string> = {
+  [StopReason.Manual]: "set by you",
+  [StopReason.Volatility]: "volatility",
+  [StopReason.LiquidationCluster]: "before a liquidation cluster",
+  [StopReason.Mandate]: "mandate limit",
+};
+
+/** Ticks for a stop, rounded towards the price (never looser than asked). */
+function stopTicks(m: DemoMarket, priceUsd: number, long: boolean): bigint {
+  const t = priceToTicks(m, priceUsd);
+  const back = ticksToPrice(m, t);
+  if (long && back < priceUsd) return t + 1n;
+  if (!long && back > priceUsd) return t - 1n;
+  return t;
+}
 
 const journalKey = (owner: string) => `tilt-journal-v1-${owner}`;
 
@@ -107,12 +129,28 @@ export function useTilt() {
     [wallet],
   );
 
+  const prevSnap = useRef<AccountSnapshot | null>(null);
+  const closing = useRef(false);
   const refresh = useCallback(async () => {
     if (!rpc || !cfg || !accts || refreshing.current) return;
     refreshing.current = true;
     try {
       const [h, s] = await Promise.all([api.health().catch(() => null), readAccount(rpc, cfg, accts.t, accts.ownerUsdc)]);
       if (h) setHealth(h);
+      // A position that had a stop and is gone, without the trader closing it: the stop fired.
+      const before = prevSnap.current;
+      if (before && !closing.current) {
+        for (const p of before.positions) {
+          if (p.stop && !s.positions.some((x) => x.market.symbol === p.market.symbol)) {
+            log({
+              kind: "info",
+              title: `Stop hit: ${p.market.symbol} position closed`,
+              detail: `The price reached your stop at ${usd(p.stop.triggerUsd)}. The Tilt program closed it, reduce-only; anyone can trigger a stop, no one can add risk with it.`,
+            });
+          }
+        }
+      }
+      prevSnap.current = s;
       setSnap(s);
       setLoaded(true);
     } catch {
@@ -120,7 +158,7 @@ export function useTilt() {
     } finally {
       refreshing.current = false;
     }
-  }, [rpc, cfg, accts]);
+  }, [rpc, cfg, accts, log]);
 
   useEffect(() => {
     refresh();
@@ -146,13 +184,16 @@ export function useTilt() {
   const run = useCallback(
     async (label: string, f: () => Promise<void>) => {
       setBusy(label);
+      if (label.startsWith("close")) closing.current = true;
       try {
         await f();
       } catch (e) {
-        log({ kind: "error", title: "Erreur", detail: e instanceof Error ? e.message : String(e) });
+        log({ kind: "error", title: "Error", detail: e instanceof Error ? e.message : String(e) });
       } finally {
         setBusy(null);
-        refresh();
+        await refresh();
+        // A closing refresh may still be in flight: don't mistake our own close for a stop.
+        setTimeout(() => (closing.current = false), 8_000);
       }
     },
     [log, refresh],
@@ -203,7 +244,7 @@ export function useTilt() {
       report(r, "Mandate signed, 1,000 USDC deposited", `Max leverage ${lev(limits.maxLeverageX100)}, max loss ${pctBps(limits.maxDailyLossBps)} per day, markets ${names}.`);
     });
 
-  const order = (symbol: string, side: Side, notionalUsd: number, label: string) =>
+  const order = (symbol: string, side: Side, notionalUsd: number, label: string, stop: StopPlan | null = null) =>
     run(`order-${symbol}`, async () => {
       if (!cfg || !wallet || !accts) return;
       const m = market(symbol);
@@ -214,28 +255,91 @@ export function useTilt() {
       const worst = side === Side.Bid ? p * 1.01 : p * 0.99;
       if (!rpc) return;
       const routed = await routeOrder(rpc, wallet, accts.t, cfg.env, m, marketOrder(m, side, lots, worst), cfg.flightBuilder);
-      const r = await send([setComputeUnitLimitIx(1_000_000), routed.ix], true);
+      const long = side === Side.Bid;
+      const stopIx = (ticks: bigint, s: StopPlan) =>
+        setStopIx(wallet, accts.t, cfg.env, { orderbook: m.orderbook, spline: m.spline }, { triggerTicks: ticks, trailBps: s.trailBps, reason: s.reason });
+      // The stop goes in the same transaction: the position is never unprotected.
+      let r = await send(
+        [setComputeUnitLimitIx(1_400_000), routed.ix, ...(stop ? [stopIx(stopTicks(m, stop.priceUsd, long), stop)] : [])],
+        true,
+      );
+      let stopNote = stop ? ` Stop at ${usd(stop.priceUsd)} (${STOP_REASON_TEXT[stop.reason]}${stop.trailBps ? `, trails ${pctBps(stop.trailBps)}` : ""}).` : "";
+      const refusedStop = !r.ok && stop && parseTiltEvents(r.logs).find((e) => e.kind === "REFUSED" && ["6009", "6010"].includes(e.fields.code));
+      if (refusedStop && stop) {
+        // Our estimate of the mandate's lock price was a hair off: order alone, then the stop at the program's own cap.
+        r = await send([setComputeUnitLimitIx(1_000_000), routed.ix], true);
+        if (r.ok) {
+          const ev = parseTiltEvents(r.logs).find((e) => e.kind === "OK");
+          const pos = ev ? (await readAccount(rpc, cfg, accts.t, accts.ownerUsdc)).positions.find((x) => x.market.symbol === symbol) : null;
+          const cap = refusedStop.fields.cap ? BigInt(refusedStop.fields.cap) : 0n;
+          if (pos && cap > 0n) {
+            const s2 = await send([setComputeUnitLimitIx(400_000), stopIx(cap, { ...stop, reason: StopReason.Mandate })], true);
+            stopNote = s2.ok ? ` Stop at ${usd(ticksToPrice(m, cap))} (mandate limit).` : " The stop could not be placed: set it from Positions.";
+          }
+        }
+      }
       const ok = parseTiltEvents(r.logs).find((e) => e.kind === "OK");
       report(
         r,
         `${label}: accepted`,
         ok
-          ? `Leverage after the order ${lev(Number(ok.fields.lev_x100))} (max ${lev(Number(ok.fields.limit_lev_x100))}), today's loss ${pctBps(Number(ok.fields.loss_bps))}. ${feeNote(routed)}`
+          ? `Leverage after the order ${lev(Number(ok.fields.lev_x100))} (max ${lev(Number(ok.fields.limit_lev_x100))}), today's loss ${pctBps(Number(ok.fields.loss_bps))}.${stopNote} ${feeNote(routed)}`
           : undefined,
       );
     });
 
-  const close = (pos: Position) =>
+  const setStop = (pos: Position, plan: StopPlan | null) =>
+    run(`stop-${pos.market.symbol}`, async () => {
+      if (!cfg || !wallet || !accts) return;
+      const m = pos.market;
+      const ticks = plan ? stopTicks(m, plan.priceUsd, pos.size > 0) : 0n;
+      const r = await send([
+        setComputeUnitLimitIx(400_000),
+        setStopIx(wallet, accts.t, cfg.env, { orderbook: m.orderbook, spline: m.spline }, {
+          triggerTicks: ticks,
+          trailBps: plan?.trailBps ?? 0,
+          reason: plan?.reason ?? StopReason.Manual,
+        }),
+      ], true);
+      report(
+        r,
+        plan ? `${m.symbol} stop moved to ${usd(plan.priceUsd)}` : `${m.symbol} stop removed`,
+        plan ? "A stop can be anywhere between the price and your mandate's limit." : "Your mandate still blocks new risk past the daily loss limit.",
+      );
+    });
+
+  const close = (pos: Position, fraction = 1) =>
     run(`close-${pos.market.symbol}`, async () => {
       if (!cfg || !wallet || !accts) return;
       const p = priceOf(pos.market.symbol) || pos.markUsd;
       const side = pos.size > 0 ? Side.Ask : Side.Bid;
-      const lots = baseToLots(pos.market, Math.abs(pos.size));
+      const lots = baseToLots(pos.market, Math.abs(pos.size) * Math.min(1, Math.max(0, fraction)));
+      if (lots <= 0n) throw new Error("Size too small");
       const worst = side === Side.Ask ? p * 0.97 : p * 1.03;
       if (!rpc) return;
       const routed = await routeOrder(rpc, wallet, accts.t, cfg.env, pos.market, marketOrder(pos.market, side, lots, worst, true), cfg.flightBuilder);
       const r = await send([setComputeUnitLimitIx(1_000_000), routed.ix], true);
-      report(r, `${pos.market.symbol} position closed`, `Reducing risk is always allowed, even when locked. ${feeNote(routed)}`);
+      report(
+        r,
+        fraction >= 1 ? `${pos.market.symbol} position closed` : `${Math.round(fraction * 100)}% of the ${pos.market.symbol} position closed`,
+        `Reducing risk is always allowed, even when locked. ${feeNote(routed)}`,
+      );
+    });
+
+  const closeAll = () =>
+    run("close-all", async () => {
+      if (!cfg || !wallet || !accts || !rpc || !snap) return;
+      const ixs: Instruction[] = [setComputeUnitLimitIx(1_400_000)];
+      for (const pos of snap.positions) {
+        const p = priceOf(pos.market.symbol) || pos.markUsd;
+        const side = pos.size > 0 ? Side.Ask : Side.Bid;
+        const lots = baseToLots(pos.market, Math.abs(pos.size));
+        const worst = side === Side.Ask ? p * 0.97 : p * 1.03;
+        ixs.push(placeMarketOrderIx(wallet, accts.t, cfg.env, pos.market, marketOrder(pos.market, side, lots, worst, true)));
+      }
+      if (ixs.length === 1) throw new Error("No open position");
+      const r = await send(ixs, true);
+      report(r, "All positions closed", "One transaction, reduce-only: allowed even when your day is locked.");
     });
 
   const withdrawAll = () =>
@@ -335,7 +439,7 @@ export function useTilt() {
     now,
     priceOf,
     preview,
-    actions: { onboard, order, close, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },
+    actions: { onboard, order, close, closeAll, setStop, withdrawAll, deposit, updateLimits, movePrice, bypass, newWallet },
   };
 }
 

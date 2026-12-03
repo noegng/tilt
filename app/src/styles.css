@@ -1169,3 +1169,106 @@ input[type="range"] {
     height: 380px;
   }
 }
+
+/* ---------- stops ---------- */
+.stop-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--warn);
+}
+.stop-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.check input {
+  accent-color: var(--warn);
+  margin: 0;
+}
+.stop-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stop-input,
+.stop-edit input {
+  width: 112px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.stop-input:focus,
+.stop-edit input:focus {
+  outline: none;
+  border-color: var(--warn);
+}
+.small.bad,
+.stop-problem {
+  color: var(--bad);
+}
+.stop-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.stop-price {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--warn);
+  font-variant-numeric: tabular-nums;
+}
+.stop-actions {
+  display: flex;
+  gap: 10px;
+}
+.stop-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.stop-edit input {
+  width: 96px;
+}
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link-btn:hover {
+  color: var(--text);
+}
+.close-btns {
+  display: inline-flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.small-btn.ghost {
+  background: none;
+  color: var(--text-2);
+}
+.positions .table td {
+  vertical-align: top;
+}

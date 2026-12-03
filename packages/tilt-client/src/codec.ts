@@ -122,6 +122,52 @@ class Reader {
   }
 }
 
+// ---------- stops ----------
+
+export const STOPS_DISCRIMINATOR = new Uint8Array([201, 14, 164, 92, 90, 29, 211, 76]);
+export const STOPS_SERIALIZED_LEN = 142;
+export const STOPS_ACCOUNT_LEN = 192;
+/** Why the app placed the stop there (display only; the program never trusts it). */
+export const StopReason = { Manual: 0, Volatility: 1, LiquidationCluster: 2, Mandate: 3 } as const;
+export type StopReason = (typeof StopReason)[keyof typeof StopReason];
+export type StopEntry = {
+  assetId: number;
+  /** protects a long (triggers when the price falls to the stop) */
+  long: boolean;
+  triggerTicks: bigint;
+  trailBps: number;
+  peakTicks: bigint;
+  reason: number;
+};
+export type Stops = { bump: number; owner: Uint8Array; entries: StopEntry[] };
+
+/** Active stops only. */
+export function decodeStops(data: Uint8Array): Stops {
+  if (data.length < STOPS_SERIALIZED_LEN) throw new Error("stops account too small");
+  for (let i = 0; i < 8; i++) if (data[i] !== STOPS_DISCRIMINATOR[i]) throw new Error("not a Tilt stops account");
+  const r = new Reader(data);
+  r.bytes(8);
+  r.u8(); // version
+  const bump = r.u8();
+  const owner = r.bytes(32);
+  const entries: StopEntry[] = [];
+  for (let i = 0; i < MAX_MARKETS; i++) {
+    const assetId = r.u32();
+    const active = r.u8();
+    const long = r.u8() === 1;
+    const triggerTicks = BigInt.asUintN(64, r.i64());
+    const trailBps = r.u16();
+    const peakTicks = BigInt.asUintN(64, r.i64());
+    const reason = r.u8();
+    if (active === 1) entries.push({ assetId, long, triggerTicks, trailBps, peakTicks, reason });
+  }
+  return { bump, owner, entries };
+}
+
+export function encodeSetStop(a: { triggerTicks: bigint; trailBps: number; reason: number }, gtiCount: number, atbCount: number): Uint8Array {
+  return new Writer().u64(a.triggerTicks).u16(a.trailBps).u8(a.reason).u8(gtiCount).u8(atbCount).done();
+}
+
 export function decodeMandate(data: Uint8Array): Mandate {
   if (data.length < MANDATE_SERIALIZED_LEN) throw new Error("mandate account too small");
   for (let i = 0; i < 8; i++) {

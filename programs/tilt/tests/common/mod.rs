@@ -441,3 +441,70 @@ pub fn hawkeye_collateral(c: &mut SdkLocalnetContext, trader_account: Pubkey) ->
     let Ok(HawkeyeReturnData::Margin(m)) = decode_hawkeye_return_data(&tx.return_data.data) else { panic!("expected Hawkeye margin") };
     m.collateral_quote_lots
 }
+
+// ---------- stops ----------
+pub fn stops_of(owner: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[tilt::stops::STOPS_SEED, owner.as_ref()], &program_id()).0
+}
+
+pub fn price_ticks(c: &SdkLocalnetContext, symbol: &str, usd: f64) -> u64 {
+    let qd = c.fixture_mint("fakeUsdc").decimals;
+    c.market(symbol).price_usd_to_ticks(usd, qd)
+}
+
+pub fn set_stop_ix(c: &SdkLocalnetContext, t: &Trader, signer: Pubkey, symbol: &str, trigger_ticks: u64, trail_bps: u16) -> Instruction {
+    let market = c.market(symbol);
+    let (g, a) = counts(c);
+    let mut accs = vec![
+        AccountMeta::new_readonly(*PHOENIX_PROGRAM_ID, false),
+        AccountMeta::new_readonly(HAWKEYE_PROGRAM_ID, false),
+        AccountMeta::new_readonly(*PHOENIX_GLOBAL_CONFIGURATION, false),
+        AccountMeta::new(signer, true),
+        AccountMeta::new(t.mandate, false),
+        AccountMeta::new_readonly(t.guard, false),
+        AccountMeta::new_readonly(t.trader_account, false),
+        AccountMeta::new_readonly(parse_pubkey(&c.fixture.addresses.perp_asset_map).unwrap(), false),
+        AccountMeta::new_readonly(parse_pubkey(&market.orderbook).unwrap(), false),
+        AccountMeta::new(stops_of(&t.owner), false),
+        AccountMeta::new_readonly(SYSTEM_PROGRAM, false),
+    ];
+    accs.extend(dyn_metas(c));
+    let args = tilt::SetStopArgs {
+        trigger_ticks,
+        trail_bps,
+        reason: tilt::stops::reason::VOLATILITY,
+        global_trader_index_count: g,
+        active_trader_buffer_count: a,
+    };
+    tilt_ix(tags::SET_STOP, &args, accs)
+}
+
+pub fn crank_stop_ix(c: &SdkLocalnetContext, t: &Trader, cranker: Pubkey, symbol: &str) -> Vec<Instruction> {
+    let market = c.market(symbol);
+    let (g, a) = counts(c);
+    let mut accs = vec![
+        AccountMeta::new_readonly(*PHOENIX_PROGRAM_ID, false),
+        AccountMeta::new_readonly(HAWKEYE_PROGRAM_ID, false),
+        AccountMeta::new_readonly(*PHOENIX_LOG_AUTHORITY, false),
+        AccountMeta::new(*PHOENIX_GLOBAL_CONFIGURATION, false),
+        AccountMeta::new_readonly(cranker, true),
+        AccountMeta::new_readonly(t.owner, false),
+        AccountMeta::new(t.mandate, false),
+        AccountMeta::new_readonly(t.guard, false),
+        AccountMeta::new(t.trader_account, false),
+        AccountMeta::new(parse_pubkey(&c.fixture.addresses.perp_asset_map).unwrap(), false),
+        AccountMeta::new(parse_pubkey(&market.orderbook).unwrap(), false),
+        AccountMeta::new(parse_pubkey(&market.spline).unwrap(), false),
+        AccountMeta::new(stops_of(&t.owner), false),
+    ];
+    accs.extend(dyn_metas(c));
+    vec![
+        ComputeBudgetInstruction::set_compute_unit_limit(1_400_000),
+        tilt_ix(tags::CRANK_STOP, &tilt::CrankStopArgs { global_trader_index_count: g, active_trader_buffer_count: a }, accs),
+    ]
+}
+
+pub fn stops(c: &SdkLocalnetContext, t: &Trader) -> tilt::stops::Stops {
+    tilt::stops::Stops::decode(&c.account_data(&stops_of(&t.owner))).expect("stops account")
+}
+

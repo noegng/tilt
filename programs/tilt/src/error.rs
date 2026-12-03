@@ -13,6 +13,12 @@ pub enum TiltError {
     WrongWithdrawDestination = 6006,
     InvalidMandate = 6007,
     InvalidOrderbook = 6008,
+    /// A long's stop must be below the price, a short's above.
+    StopWrongSide = 6009,
+    /// Further from the price than the level at which the mandate locks the day.
+    StopBeyondMandate = 6010,
+    NoPosition = 6011,
+    InvalidStops = 6012,
 }
 
 impl From<TiltError> for ProgramError {

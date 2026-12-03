@@ -14,7 +14,7 @@ import {
   encodeHawkeyeSimulationTransaction,
 } from "@ellipsis-labs/rise";
 import type { Address, Instruction, Rpc, SolanaRpcApi } from "@solana/kit";
-import { type Mandate, decodeMandate } from "./codec.ts";
+import { type Mandate, type StopEntry, decodeMandate, decodeStops } from "./codec.ts";
 import { PHOENIX_PROGRAM_ID, type PhoenixEnv, type TiltAccounts } from "./ixs.ts";
 import type { DemoConfig, DemoMarket } from "./market.ts";
 
@@ -83,7 +83,21 @@ export type Position = {
   markUsd: number;
   pnlUsd: number;
   liquidationUsd: number | null;
+  /** the Tilt stop protecting this position, if any */
+  stop: PositionStop | null;
 };
+
+export type PositionStop = { triggerUsd: number; trailBps: number; reason: number; peakUsd: number };
+
+export async function readStops(rpc: TiltRpc, stops: Address): Promise<StopEntry[]> {
+  const { value } = await rpc.getAccountInfo(stops, { encoding: "base64", commitment: "confirmed" }).send();
+  if (!value) return [];
+  try {
+    return decodeStops(base64ToBytes(value.data[0])).entries;
+  } catch {
+    return [];
+  }
+}
 
 export type AccountSnapshot = {
   mandate: Mandate | null;
@@ -134,10 +148,11 @@ export async function readAccount(
   ownerUsdc: Address,
   nowUnix = Date.now() / 1000,
 ): Promise<AccountSnapshot> {
-  const [mandate, walletUsdc, walletPhoenix] = await Promise.all([
+  const [mandate, walletUsdc, walletPhoenix, stopEntries] = await Promise.all([
     readMandate(rpc, t.mandate),
     tokenBalance(rpc, ownerUsdc),
     tokenBalance(rpc, t.ownerToken),
+    t.stops ? readStops(rpc, t.stops) : Promise.resolve([] as StopEntry[]),
   ]);
   const empty: AccountSnapshot = {
     mandate,
@@ -182,6 +197,12 @@ export async function readAccount(
       markUsd: Number(a.markPriceTicks) * tickUsd,
       pnlUsd: usd(a.unrealizedPnlQuoteLots),
       liquidationUsd,
+      stop: (() => {
+        const e = stopEntries.find((s) => s.assetId === id && s.long === a.baseLots > 0n);
+        return e
+          ? { triggerUsd: Number(e.triggerTicks) * tickUsd, trailBps: e.trailBps, reason: e.reason, peakUsd: Number(e.peakTicks) * tickUsd }
+          : null;
+      })(),
     });
   }
   return {

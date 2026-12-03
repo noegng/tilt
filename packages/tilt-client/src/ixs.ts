@@ -11,7 +11,7 @@ import {
   getProgramDerivedAddress,
 } from "@solana/kit";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { type Limits, type MarketOrder, Writer, encodeMarketOrder } from "./codec.ts";
+import { type Limits, type MarketOrder, Writer, encodeMarketOrder, encodeSetStop } from "./codec.ts";
 
 /** Program id of Tilt (same on the demo network and in tests). */
 export const TILT_PROGRAM_ID: Address = address("TiX6EPBiwmSssTqAB3LmdfSuhsEyo25qjcXFSFAVyEy");
@@ -58,6 +58,14 @@ export async function mandateAddress(owner: Address): Promise<Address> {
   return a;
 }
 
+export async function stopsAddress(owner: Address): Promise<Address> {
+  const [a] = await getProgramDerivedAddress({
+    programAddress: TILT_PROGRAM_ID,
+    seeds: [enc.encode("stops"), getAddressEncoder().encode(owner)],
+  });
+  return a;
+}
+
 /** The guard's Phoenix trader account: PDA(["trader", guard, [0, 0]], Phoenix). */
 export async function traderAccountAddress(guard: Address): Promise<Address> {
   const [a] = await getProgramDerivedAddress({
@@ -81,6 +89,7 @@ export type TiltAccounts = {
   owner: Address;
   guard: Address;
   mandate: Address;
+  stops: Address;
   traderAccount: Address;
   guardToken: Address;
   ownerToken: Address;
@@ -92,6 +101,7 @@ export async function tiltAccounts(owner: Address, phoenixMint: Address): Promis
     owner,
     guard,
     mandate: await mandateAddress(owner),
+    stops: await stopsAddress(owner),
     traderAccount: await traderAccountAddress(guard),
     guardToken: await associatedTokenAddress(guard, phoenixMint),
     ownerToken: await associatedTokenAddress(owner, phoenixMint),
@@ -286,4 +296,52 @@ export async function placeMarketOrderViaFlightIx(
       ro(await flightBuilderState(builder.authority)),
     ],
   };
+}
+
+/**
+ * Place, move or remove (triggerTicks = 0) the stop on one market. The program refuses a
+ * stop on the wrong side of the price (6009) or looser than the mandate (6010). Sent in
+ * the same transaction as the order, the stop protects the new position from the start.
+ */
+export function setStopIx(
+  owner: TransactionSigner,
+  t: TiltAccounts,
+  env: PhoenixEnv,
+  market: MarketAccounts,
+  args: { triggerTicks: bigint; trailBps: number; reason: number },
+): Instruction {
+  return ix("set_stop", encodeSetStop(args, env.globalTraderIndex.length, env.activeTraderBuffer.length), [
+    ro(PHOENIX_PROGRAM_ID),
+    ro(HAWKEYE_PROGRAM_ID),
+    ro(env.globalConfig),
+    signer(owner, true),
+    w(t.mandate),
+    ro(t.guard),
+    ro(t.traderAccount),
+    ro(env.perpAssetMap),
+    ro(market.orderbook),
+    w(t.stops),
+    ro(SYSTEM_PROGRAM_ID),
+    ...arenas(env),
+  ]);
+}
+
+/** Anyone may send it: trails the stop towards the price, or closes the position at the stop. */
+export function crankStopIx(cranker: TransactionSigner, t: TiltAccounts, env: PhoenixEnv, market: MarketAccounts): Instruction {
+  return ix("crank_stop", new Writer().u8(env.globalTraderIndex.length).u8(env.activeTraderBuffer.length).done(), [
+    ro(PHOENIX_PROGRAM_ID),
+    ro(HAWKEYE_PROGRAM_ID),
+    ro(env.logAuthority),
+    w(env.globalConfig),
+    signer(cranker, false),
+    ro(t.owner),
+    w(t.mandate),
+    ro(t.guard),
+    w(t.traderAccount),
+    w(env.perpAssetMap),
+    w(market.orderbook),
+    w(market.spline),
+    w(t.stops),
+    ...arenas(env),
+  ]);
 }

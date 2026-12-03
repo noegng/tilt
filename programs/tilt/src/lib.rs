@@ -10,6 +10,7 @@ pub mod params;
 mod processor;
 pub mod rules;
 pub mod state;
+pub mod stops;
 
 use borsh::BorshDeserialize;
 use phoenix_rise::ix::constants::compute_discriminant;
@@ -19,7 +20,7 @@ use pinocchio::pubkey::Pubkey;
 use pinocchio::{ProgramResult, entrypoint, msg};
 
 pub use params::{
-    FlowArgs, InitMandateArgs, MarketOrderCpiParams, PlaceOrderArgs, UpdateLimitsArgs, tags,
+    CrankStopArgs, FlowArgs, InitMandateArgs, SetStopArgs, MarketOrderCpiParams, PlaceOrderArgs, UpdateLimitsArgs, tags,
 };
 pub use processor::{GUARD_SEED, MANDATE_SEED};
 
@@ -49,6 +50,10 @@ pub fn process_instruction(
         processor::update_limits(accounts, &parse(data)?)
     } else if tag == compute_discriminant(tags::INIT_MANDATE) {
         processor::init_mandate(accounts, &parse(data)?)
+    } else if tag == compute_discriminant(tags::SET_STOP) {
+        processor::set_stop(accounts, &parse(data)?)
+    } else if tag == compute_discriminant(tags::CRANK_STOP) {
+        processor::crank_stop(accounts, &parse(data)?)
     } else {
         msg!("tilt: unknown instruction");
         Err(ProgramError::InvalidInstructionData)

@@ -1,7 +1,7 @@
 // What keeps the demo network alive: seeding after a validator reset, the oracle
 // keeper, the tight maker ladder, price moves for the demo, and the onboarding faucet.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { AccountRole, type AccountMeta, type Address, type Instruction, type KeyPairSigner, address } from "@solana/kit";
+import { AccountRole, type AccountMeta, type Address, type Instruction, type KeyPairSigner, address, getAddressDecoder } from "@solana/kit";
 import {
   SPL_TOKEN_PROGRAM_ID,
   SYSTEM_PROGRAM_ID,
@@ -14,7 +14,14 @@ import {
   tiltAccounts,
   type LiqMap,
   readLiqMap,
+  STOPS_ACCOUNT_LEN,
+  STOPS_DISCRIMINATOR,
+  TILT_PROGRAM_ID,
+  crankStopIx,
+  decodeStops,
+  ticksToPrice,
 } from "@tilt/client";
+import { needsCrank } from "./stopkeeper.ts";
 import { BUILDER_FEE_BPS, CROWD, builderSigner, crowdOrderIx, crowdSetupIxs, crowdSigner, flightInitIx, registerBuilderIx } from "./crowd.ts";
 import { flightBuilderState, flightGlobalState } from "@tilt/client";
 import type { Chain, Sent } from "./chain.ts";
@@ -302,6 +309,7 @@ export class Ops {
     if (!real) {
       if (!this.feedDown) this.log("price feed unavailable: prices frozen");
       this.feedDown = true;
+      await this.crankStops().catch((e) => this.log("stop keeper error", { error: String(e) }));
       return;
     }
     if (this.feedDown) this.log("price feed back");
@@ -323,8 +331,47 @@ export class Ops {
         }
       }
     });
+    await this.crankStops().catch((e) => this.log("stop keeper error", { error: String(e) }));
     const hp = this.historyPath();
     if (hp && this.priceTicks++ % 6 === 0) writeFileSync(hp, JSON.stringify(this.history.toJSON()));
+  }
+
+  /**
+   * Stop keeper: read every Tilt stops account and crank the ones the price reached or
+   * whose trailing stop would move. Cranking is permissionless; the program decides.
+   */
+  async crankStops(): Promise<void> {
+    const accounts = (await this.chain.rpc
+      .getProgramAccounts(TILT_PROGRAM_ID, {
+        encoding: "base64",
+        filters: [
+          { dataSize: BigInt(STOPS_ACCOUNT_LEN) },
+          { memcmp: { offset: 0n, bytes: Buffer.from(STOPS_DISCRIMINATOR).toString("base64") as never, encoding: "base64" } },
+        ],
+      })
+      .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
+    for (const a of accounts) {
+      let s;
+      try {
+        s = decodeStops(Uint8Array.from(Buffer.from(a.account.data[0], "base64")));
+      } catch {
+        continue;
+      }
+      const owner = address(getAddressDecoder().decode(s.owner));
+      for (const e of s.entries) {
+        const m = MARKETS.find((x) => x.assetId === e.assetId);
+        if (!m) continue;
+        const priceUsd = this.state.prices[m.symbol];
+        const stop = { long: e.long, triggerUsd: ticksToPrice(m, e.triggerTicks), trailBps: e.trailBps, peakUsd: ticksToPrice(m, e.peakTicks) };
+        if (!needsCrank(stop, priceUsd)) continue;
+        const t = await tiltAccounts(owner, MINTS.phoenix);
+        const r = await this.serial(() =>
+          this.chain.send([setComputeUnitLimitIx(1_400_000), crankStopIx(this.key("payer"), t, ENV, m)], this.key("payer")),
+        );
+        const ev = r.logs.find((l) => l.includes("TILT|v1|STOP|"));
+        this.log("stop crank", { owner: owner.slice(0, 6), symbol: m.symbol, ok: r.ok, event: ev?.split("|")[3] ?? null });
+      }
+    }
   }
 
   /** 1 min candles: the real market's before we started recording, then the demo's own prices. */
