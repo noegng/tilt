@@ -95,9 +95,9 @@ export function App() {
       ) : null}
       {!tilt.fatal && !tilt.loaded ? <div className="loading">Connecting to the demo network…</div> : null}
 
-      {tilt.loaded && tilt.snap && !tilt.snap.mandate ? (
+      {!hasMandate ? (
         <>
-          <Onboarding tilt={tilt} />
+          <Onboarding tilt={tilt.loaded && tilt.snap && tilt.cfg && !tilt.fatal ? tilt : null} />
           {tilt.journal.length ? (
             <div className="wrap intro-journal">
               <Journal tilt={tilt} />

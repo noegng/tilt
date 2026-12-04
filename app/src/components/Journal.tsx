@@ -9,6 +9,9 @@ export function Journal({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card journal">
       <h2>Journal</h2>
+      {!tilt.snap?.mandate && tilt.journal.length > 0 && (
+        <p className="muted">Activity saved in this browser. The demo network currently shows no active mandate for this wallet.</p>
+      )}
       <Stats tilt={tilt} />
       {tilt.journal.length === 0 ? <p className="muted">Your orders, refusals and settings will appear here, with their transaction.</p> : null}
       <ol>
@@ -47,7 +50,7 @@ function Stats({ tilt }: { tilt: Tilt }) {
   const refusedTotal = s.refused.leverage + s.refused.dayLocked + s.refused.coolingOff + s.refused.other;
   const parts = [
     s.refused.leverage ? `${s.refused.leverage} over your leverage` : "",
-    s.refused.dayLocked ? `${s.refused.dayLocked} on a locked day` : "",
+    s.refused.dayLocked ? `${s.refused.dayLocked} at the daily loss threshold` : "",
     s.refused.coolingOff ? `${s.refused.coolingOff} while cooling off` : "",
   ].filter(Boolean);
   return (

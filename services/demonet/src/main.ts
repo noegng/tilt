@@ -1,6 +1,7 @@
 // Tilt demo network operator: seeds Phoenix on a fresh validator, keeps oracles fresh,
 // quotes a tight book, and serves the demo API.
 import { traderAccountAddress } from "@tilt/client";
+import { startPoller } from "./poller.ts";
 import { Chain } from "./chain.ts";
 import { BUILDER_FEE_BPS, builderSigner } from "./crowd.ts";
 import { loadKeys } from "./fixture.ts";
@@ -33,15 +34,6 @@ await chain.ready();
 await ops.init();
 await ops.serial(() => ops.seedIfNeeded());
 
-const loop = async () => {
-  await ops.serial(() => ops.keeperTick());
-  setTimeout(loop, keeperSecs * 1_000);
-
 const priceSecs = Number(env("PRICE_SECS", "10"));
-const priceLoop = async () => {
-  await ops.priceTick().catch((e) => ops.log("price tick error", { error: String(e) }));
-  setTimeout(priceLoop, priceSecs * 1_000);
-};
-setTimeout(priceLoop, priceSecs * 1_000);
-};
-setTimeout(loop, keeperSecs * 1_000);
+startPoller(keeperSecs, () => ops.serial(() => ops.keeperTick()), (e) => ops.log("keeper error", { error: String(e) }));
+startPoller(priceSecs, () => ops.priceTick(), (e) => ops.log("price tick error", { error: String(e) }));

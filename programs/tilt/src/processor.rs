@@ -446,7 +446,7 @@ fn log_refusal(v: Verdict) -> Option<TiltError> {
                 "TILT|v1|REFUSED|code=6002|loss_bps={loss_bps}|limit_bps={limit_bps}|reopen={reopen_at}"
             ));
             msg!(&format!(
-                "TILT REFUSED: daily loss {loss_bps} bps >= {limit_bps} bps, reopens at {reopen_at}"
+                "TILT REFUSED: daily loss {loss_bps} bps >= {limit_bps} bps, next period starts at {reopen_at}"
             ));
             Some(TiltError::DailyLossLocked)
         }

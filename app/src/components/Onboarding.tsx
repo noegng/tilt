@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import authorityLog from "../../../fixtures/phoenix-authority.txt?raw";
+import contract from "../../../fixtures/tilt-contract.json";
+import { parseTiltEvents } from "@tilt/client";
+import { useState } from "react";
 import { CooldownField, DEFAULT_COOLDOWN } from "./CooldownField.tsx";
 import { duration } from "../lib/format.ts";
 import { ONBOARD_DEPOSIT_USDC, type Tilt } from "../useTilt.ts";
@@ -7,7 +10,7 @@ import { LimitBar } from "./LimitBar.tsx";
 const PAPER =
   "https://drops.dagstuhl.de/storage/00lipics/lipics-vol395-aft2026/LIPIcs.AFT.2026.36/LIPIcs.AFT.2026.36.pdf";
 
-export function Onboarding({ tilt }: { tilt: Tilt }) {
+export function Onboarding({ tilt }: { tilt: Tilt | null }) {
   const go = () => document.getElementById("mandate")?.scrollIntoView({ behavior: "smooth", block: "start" });
   return (
     <div className="onboarding">
@@ -15,13 +18,13 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
         <section className="hero wrap">
           <div className="hero-text settle">
             <h1>Set your limits cold</h1>
-            <p className="lead">A risk mandate for Phoenix perps: the Solana program enforces it hot.</p>
+            <p className="lead">Choose a limit for one simulated Phoenix account. See who can enforce it when you change interfaces. Fake funds, browser wallet included.</p>
             <div className="actions">
               <button type="button" className="primary big" onClick={go}>
-                Try it in 2 minutes
+                {tilt ? "Try the demo mandate" : "Check live connection"}
               </button>
-              <a className="quiet-link" href="#how">
-                How it works
+              <a className="quiet-link" href="/tilt-walkthrough.mp4">
+                Watch the 35-second walkthrough
               </a>
             </div>
           </div>
@@ -34,7 +37,7 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
           <p className="fig">96%</p>
           <div className="fig-text">
             <p className="display-s">
-              of the volume liquidated on Hyperliquid comes from manual traders, who lost $1.11B in 15&nbsp;months.
+              of liquidated volume in a study of ten Hyperliquid contracts came from manual traders.
             </p>
             <cite>
               <a href={PAPER} target="_blank" rel="noreferrer">
@@ -53,7 +56,7 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
           </div>
           <ol className="steps">
             <Step title="Sign your limits while calm" shot="/shots/mandate.png" alt="The mandate card in the Tilt terminal: leverage and today's loss against their limits, the allowed markets, the Phoenix account owned by the program">
-              Max leverage, max loss per day, allowed markets. Your Phoenix account now belongs to the Tilt program.
+              Max leverage, max loss per day, allowed markets. Only the Tilt program can authorize orders on this demo account.
             </Step>
             <Step title="Trade on Phoenix as usual" shot="/shots/before.png" alt="The Before you click panel: size, leverage after the order, the Hawkeye fill quote, the fee and the program's verdict">
               Before each order you see the fill, the fee, your liquidation price and the program’s verdict.
@@ -77,7 +80,7 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
                   An order past your max leverage <span>fails on-chain</span>
                 </li>
                 <li>
-                  New risk after a bad day <span>the day locks</span>
+                  New risk at or above the daily loss threshold <span>checked on each order</span>
                 </li>
                 <li>
                   New risk after losing trades in a row <span>your pause</span>
@@ -88,13 +91,13 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
               </ul>
             </div>
             <div className="yes">
-              <h3>Always works</h3>
+              <h3>The mandate permits</h3>
               <ul>
                 <li>
-                  Closing a position <span>always</span>
+                  Reducing a position <span>subject to a fill</span>
                 </li>
                 <li>
-                  Withdrawing <span>always</span>
+                  Requesting a withdrawal <span>Phoenix settlement rules apply</span>
                 </li>
                 <li>
                   Tightening a rule <span>at once</span>
@@ -105,7 +108,13 @@ export function Onboarding({ tilt }: { tilt: Tilt }) {
         </div>
       </section>
 
-      <MandateForm tilt={tilt} />
+      {tilt ? <MandateForm tilt={tilt} /> : (
+        <section id="mandate" className="wrap card">
+          <h2>Live simulator connection</h2>
+          <p>The interactive example above works independently of the validator. Signing a demo mandate requires a connection.</p>
+          <button type="button" className="ghost" onClick={() => window.location.reload()}>Reconnect</button>
+        </section>
+      )}
     </div>
   );
 }
@@ -124,57 +133,40 @@ function Step({ title, shot, alt, children }: { title: string; shot: string; alt
   );
 }
 
-/** The product's moment, replayed: a calm order goes through, the revenge 20x is refused. */
-const SCENES = [
-  { order: "Long SOL 3x", lev: 300, loss: 120, ok: true },
-  { order: "Long SOL 20x", lev: 2000, loss: 310, ok: false },
-] as const;
-
 function Replay() {
-  const reduced = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const [i, setI] = useState(reduced ? 1 : 0);
-  useEffect(() => {
-    if (reduced) return;
-    const t = setInterval(() => setI((x) => (x + 1) % SCENES.length), 3600);
-    return () => clearInterval(t);
-  }, [reduced]);
-  const s = SCENES[i];
+  const [i, setI] = useState(0);
+  const line = i === 0 ? contract.logs.ok : contract.logs.refused;
+  const event = parseTiltEvents([line])[0];
+  const leverage = Number(event.fields.lev_x100) / 100;
+  const limit = Number(event.fields.limit_lev_x100) / 100;
+  const accepted = event.kind === "OK";
   return (
-    <figure className="replay" aria-label="Example: a 3x order accepted, then a 20x order refused by the Tilt program">
+    <figure className="replay" aria-label="Recorded program results">
       <div className="replay-head">
-        <span>
-          <strong>Hugo</strong> on SOL-PERP
-        </span>
-        <span className="num">Mandate 5.0x, 3.00% a day</span>
+        <strong>Recorded test · SOL-PERP</strong>
+        <span className="num">Limit {limit.toFixed(1)}x</span>
       </div>
-      <div className="replay-order" key={s.order}>
-        <span className="replay-label">{s.order}</span>
-        <span className={`replay-stamp ${s.ok ? "ok" : "bad"}`}>{s.ok ? "Accepted" : "Refused on-chain"}</span>
+      <div className="replay-order" aria-live="polite">
+        <span className="replay-label">{leverage.toFixed(1)}x</span>
+        <span className={`replay-stamp ${accepted ? "ok" : "bad"}`}>{accepted ? "Filled" : "Refused"}</span>
       </div>
-      <div className="replay-gauge">
-        <div className="gauge-head">
-          <span>Leverage after the order</span>
-          <span className="num">{(s.lev / 100).toFixed(1)}x / 5.0x</span>
-        </div>
-        <LimitBar value={s.lev} max={500} label="Leverage after the order" />
-      </div>
-      <div className="replay-gauge">
-        <div className="gauge-head">
-          <span>Today’s loss</span>
-          <span className="num">{(s.loss / 100).toFixed(2)}% / 3.00%</span>
-        </div>
-        <LimitBar value={s.loss} max={300} label="Today's loss" />
-      </div>
-      <figcaption className={`replay-why ${s.ok ? "" : "bad"}`}>
-        {s.ok ? (
-          <>Within the mandate: Phoenix fills it, through the Tilt program.</>
-        ) : (
-          <>
-            <strong>Leverage 20.0x &gt; 5.0x allowed.</strong> The transaction fails in the program, nothing is filled. Closing the
-            position still works.
-          </>
-        )}
+      <LimitBar value={leverage} max={limit} label="Leverage checked against the mandate" />
+      <figcaption className={`replay-why ${accepted ? "" : "bad"}`}>
+        {accepted ? "Phoenix filled the first simulated order." : "The next order exceeded the same account’s limit. Tilt refused it before execution."}
       </figcaption>
+      <details className="replay-log">
+        <summary>Inspect program log</summary>
+        <code>{line}</code>
+        <p>Captured by the Rust integration test in LiteSVM with the Phoenix binaries.</p>
+      </details>
+      <button type="button" className="ghost" onClick={() => setI(i === 0 ? 1 : 0)}>
+        {i === 0 ? "Compare an order over the limit" : "Show the order within the limit"}
+      </button>
+      <details className="replay-log">
+        <summary>What if the owner switches interfaces?</summary>
+        <p>In a separate test the wallet sent its request straight to Phoenix. Only the program could authorize it on this account.</p>
+        <code>{authorityLog.trim()}</code>
+      </details>
     </figure>
   );
 }
@@ -205,7 +197,7 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
       <div className="try-text">
         <h2>Write your mandate</h2>
         <p>
-          A demo wallet already sits in your browser, with SOL for fees and 10,000 fake USDC. One signature creates your mandate
+          The demo prepares a browser wallet with fee tokens and fake USDC. One signature creates your mandate
           on-chain and deposits {dep} USDC into a Phoenix account that only the Tilt program can trade.
         </p>
         <p>Then try a 20x, drop the price with the demo buttons, and try to go around Tilt from a terminal.</p>
@@ -240,8 +232,9 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
           {demoDay ? ` (${duration(cfg.daySecs)} here: a demo day lasts ${duration(cfg.daySecs)})` : ""}. Tightening applies at once.
         </p>
         <button type="button" className="primary big" disabled={busy || markets.length === 0} onClick={submit}>
-          {busy ? "Signing and depositing…" : `Sign my mandate and deposit ${dep} USDC`}
+          {busy ? tilt.onboardStage : `Sign my mandate and deposit ${dep} USDC`}
         </button>
+        {!busy && tilt.journal[0]?.kind === "error" && <p role="alert">{tilt.journal[0].detail}</p>}
       </div>
       </div>
     </section>

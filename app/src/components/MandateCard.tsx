@@ -29,7 +29,6 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
   const names = (ids: number[]) => ids.map((id) => cfg.markets.find((x) => x.assetId === id)?.symbol ?? `#${id}`).join(", ");
   const today = Math.floor(tilt.now / cfg.daySecs);
   const locked = m.dayIndex === today && s.dayLossBps >= m.active.maxDailyLossBps;
-  const reopen = (m.dayIndex + 1) * cfg.daySecs;
   const pending = m.pendingEffectiveAt > 0;
   const addr = (a: string) => explorerTxUrl("", cfg.rpcUrl).replace("/tx/", `/address/${a}`);
 
@@ -42,8 +41,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
 
       {locked ? (
         <div className="banner bad">
-          Today’s loss {pctBps(s.dayLossBps)} ≥ {pctBps(m.active.maxDailyLossBps)}. New risk refused until{" "}
-          <strong>{tilt.chainClock(reopen)}</strong> ({countdown(reopen - tilt.now)}). Closing and withdrawing are still allowed.
+          Today’s loss {pctBps(s.dayLossBps)} ≥ {pctBps(m.active.maxDailyLossBps)}. New risk is refused while the loss is at or above this threshold. Tilt permits reductions.
         </div>
       ) : null}
 
@@ -79,7 +77,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
           (owner: the Tilt program)
         </dd>
       </dl>
-      <p className="fine">Not you, not us: only the program can trade this account, and it has no admin key.</p>
+      <p className="fine">The program signs for this demo account. Your wallet can request changes within its mandate.</p>
 
       {pending ? (
         <div className="banner warn">

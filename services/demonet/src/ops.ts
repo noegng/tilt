@@ -17,6 +17,7 @@ import {
   STOPS_ACCOUNT_LEN,
   ORDERS_ACCOUNT_LEN,
   ORDERS_DISCRIMINATOR,
+  MANDATE_DISCRIMINATOR,
   decodeOrders,
   crankOrderIx,
   STOPS_DISCRIMINATOR,
@@ -443,12 +444,14 @@ export class Ops {
 
   /** Demo wallets whose owner has since signed a mandate (the mandate account exists). */
   async countMandates(): Promise<void> {
-    const owners = this.usage.waitingForMandate().slice(-100);
+    const owners = this.usage.waitingForMandate();
     if (!owners.length) return;
     const mandates = await Promise.all(owners.map(async (o) => (await tiltAccounts(address(o), MINTS.phoenix)).mandate));
-    const { value } = await this.chain.rpc.getMultipleAccounts(mandates, { encoding: "base64", dataSlice: { offset: 0, length: 0 } }).send();
+    const { value } = await this.chain.rpc.getMultipleAccounts(mandates, { commitment: "confirmed", encoding: "base64", dataSlice: { offset: 0, length: MANDATE_DISCRIMINATOR.length } }).send();
     value.forEach((acc, i) => {
-      if (acc) this.usage.mandate(owners[i], Date.now());
+      if (acc?.owner === TILT_PROGRAM_ID && Buffer.from(acc.data[0], "base64").equals(MANDATE_DISCRIMINATOR)) {
+        this.usage.mandate(owners[i], Date.now());
+      }
     });
   }
 

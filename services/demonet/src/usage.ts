@@ -1,6 +1,6 @@
 // Real usage of the public demo, kept apart from our own test runs, and kept across
 // demo network resets (its own file, not the per-genesis ops state).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 export type Client = "browser" | "automated";
 type Data = { wallets: Record<string, { client: Client; at: number }>; mandates: Record<string, number> };
@@ -8,6 +8,7 @@ export type UsageSummary = { visitors: { wallets: number; mandates: number }; ou
 
 export class Usage {
   private data: Data = { wallets: {}, mandates: {} };
+  private readonly pending = new Set<string>();
   private readonly path: string | null;
 
   constructor(path: string | null) {
@@ -19,21 +20,36 @@ export class Usage {
         /* unreadable: start a new count rather than crash the demo */
       }
     }
+    for (const owner of Object.keys(this.data.wallets)) {
+      if (!(owner in this.data.mandates)) this.pending.add(owner);
+    }
   }
 
   wallet(owner: string, client: Client, at: number): void {
-    if (!this.data.wallets[owner]) this.data.wallets[owner] = { client, at };
+    if (this.data.wallets[owner]) return;
+    this.data.wallets[owner] = { client, at };
+    this.pending.add(owner);
     this.save();
   }
 
   mandate(owner: string, at: number): void {
     if (this.data.mandates[owner] || !this.data.wallets[owner]) return;
     this.data.mandates[owner] = at;
+    this.pending.delete(owner);
     this.save();
   }
 
-  waitingForMandate(): string[] {
-    return Object.keys(this.data.wallets).filter((o) => !this.data.mandates[o]);
+  waitingForMandate(limit = 100): string[] {
+    const batch: string[] = [];
+    for (const owner of this.pending) {
+      if (batch.length >= limit) break;
+      batch.push(owner);
+    }
+    for (const owner of batch) {
+      this.pending.delete(owner);
+      this.pending.add(owner);
+    }
+    return batch;
   }
 
   summary(): UsageSummary {
@@ -47,6 +63,9 @@ export class Usage {
   }
 
   private save(): void {
-    if (this.path) writeFileSync(this.path, JSON.stringify(this.data));
+    if (!this.path) return;
+    const temp = this.path + ".tmp";
+    writeFileSync(temp, JSON.stringify(this.data));
+    renameSync(temp, this.path);
   }
 }

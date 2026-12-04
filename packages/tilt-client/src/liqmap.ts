@@ -20,6 +20,8 @@ export type LiqMap = {
   markUsd: number;
   /** active traders read from the index */
   traders: number;
+  /** Accounts for which at least one requested view failed. Older demo servers omit this field. */
+  unread?: number;
   positions: LiqPosition[];
   /** unix ms */
   at: number;
@@ -99,13 +101,21 @@ export async function activeTraders(rpc: TiltRpc, env: PhoenixEnv): Promise<Addr
 export async function readLiqMap(rpc: TiltRpc, env: PhoenixEnv, market: DemoMarket, feePayer: Address, width = 8): Promise<LiqMap> {
   const traders = await activeTraders(rpc, env);
   let markUsd = 0;
+  let unread = 0;
   const rows = await pool(traders, width, async (trader) => {
     const a = await viewAsset(rpc, env, trader, market.assetId, feePayer).catch(() => null);
-    if (!a) return null;
+    if (!a) {
+      unread++;
+      return null;
+    }
     if (a.markPriceTicks > 0n) markUsd = ticksToPrice(market, a.markPriceTicks);
     if (a.baseLots === 0n) return null;
     const l = await viewLiquidation(rpc, env, trader, market.assetId, feePayer).catch(() => null);
-    if (!l || l.liquidationPriceTicks <= 0n) return null;
+    if (!l) {
+      unread++;
+      return null;
+    }
+    if (l.liquidationPriceTicks <= 0n) return null;
     return {
       trader,
       long: a.baseLots > 0n,
@@ -114,5 +124,5 @@ export async function readLiqMap(rpc: TiltRpc, env: PhoenixEnv, market: DemoMark
       liqUsd: ticksToPrice(market, l.liquidationPriceTicks),
     } satisfies LiqPosition;
   });
-  return { symbol: market.symbol, markUsd, traders: traders.length, positions: rows.filter((x) => x !== null), at: Date.now() };
+  return { symbol: market.symbol, markUsd, traders: traders.length, unread, positions: rows.filter((x) => x !== null), at: Date.now() };
 }

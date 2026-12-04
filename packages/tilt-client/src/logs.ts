@@ -92,7 +92,7 @@ export function explainFailure(logs: readonly string[], opts: ExplainOptions = {
         by: "tilt",
         code,
         title: `Today's loss ${pct(Number(f.loss_bps))} ≥ ${pct(Number(f.limit_bps))}`,
-        detail: `Your mandate blocks any new risk until ${fmtTime(Number(f.reopen))}. Closing is still allowed.`,
+        detail: `New risk is blocked while the loss meets or exceeds the limit. The next daily period starts at ${fmtTime(Number(f.reopen))}. Closing is still allowed.`,
       };
     }
     if (code === 6001) {

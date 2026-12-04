@@ -590,7 +590,7 @@ export function Ticket({
                 ) : null}
               </>
             ) : null}
-            {!autoStop ? <div className="small muted">No stop: only your mandate’s daily lock protects this position.</div> : null}
+            {!autoStop ? <div className="small muted">No stop selected. The daily threshold restricts new exposure. The existing position can keep losing value.</div> : null}
           </div>
         ) : null}
 
@@ -672,7 +672,7 @@ export function Ticket({
             <div className="verdict pending">
               <div>
                 <strong>Checked when it fills.</strong> The program applies your mandate at the moment the price reaches {price(limitPrice)}:
-                day lock, cooling-off, leverage. Refused then, the order is cancelled and nothing is traded.
+                daily loss threshold, cooling-off, leverage. Refused then, the order is cancelled and nothing is traded.
               </div>
             </div>
           ) : (

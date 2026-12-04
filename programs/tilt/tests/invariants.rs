@@ -88,6 +88,21 @@ fn i3_i4_daily_loss_locks_new_risk_but_never_closing_then_reopens_next_day() {
 }
 
 #[test]
+fn daily_threshold_rechecks_equity_after_a_same_day_recovery() {
+    let mut c = context();
+    let l = btc_mandate(&c);
+    let t = onboard(&mut c, HUGO, l, 100);
+    buy(&mut c, &t, 25).expect("initial position");
+    let day = mandate(&c, &t).day_index;
+    c.move_market_price_usd("BTC", 97_000.0);
+    let (err, _) = buy(&mut c, &t, 1).expect_err("threshold reached");
+    assert_eq!(custom_code(&err), Some(6002));
+    c.move_market_price_usd("BTC", 100_000.0);
+    buy(&mut c, &t, 1).expect("equity has recovered inside the same day");
+    assert_eq!(mandate(&c, &t).day_index, day);
+}
+
+#[test]
 fn i3_leverage_refusal_is_tilts_even_beyond_phoenix_margin() {
     // 5x mandate, 100 USDC: a 30x BTC order would also fail Phoenix's own margin
     // check. Tilt refuses it first, with its own reason, before calling Phoenix.
@@ -210,6 +225,9 @@ fn i2_the_owner_cannot_bypass_tilt_by_calling_phoenix() {
         vec![ComputeBudgetInstruction::set_compute_unit_limit(1_400_000), direct.into()],
         "direct Phoenix",
     );
+    assert!(err.contains("IncorrectAuthority"), "unexpected refusal: {err}");
+    let displayed_log = include_str!("../../../fixtures/phoenix-authority.txt").trim_end();
+    assert!(logs.iter().any(|entry| entry == displayed_log), "displayed Phoenix receipt differs from execution");
     eprintln!("direct Phoenix refused: {err}\n{}", logs.iter().rev().take(3).cloned().collect::<Vec<_>>().join("\n"));
 }
 

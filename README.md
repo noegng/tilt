@@ -1,51 +1,45 @@
-# Tilt — set your limits cold, the program enforces them hot
+# Tilt · A risk mandate for one Phoenix account
 
-**Retail traders lose on perps by breaking their own rules after a loss.** On Hyperliquid, manual traders lost **$1.11 billion in 15 months** and account for **96% of the volume liquidated**. They open in the direction of the recent move, chasing the price; being liquidated costs about 20 times the half-spread of a voluntary exit.[^1]
+An adult who already uses perpetual futures can choose limits in advance. Tilt gives one simulated Phoenix account to a Solana program that checks those limits when an order executes. Changing the interface preserves the mandate on that account. Other accounts remain independent.
 
-Hugo trades SOL perps. He has rules: never above 5x, stop for the day after losing 3%. Today he is down 3%, and he opens a 20x long "to win it back". Nothing stops him: his limits are a promise he made to himself, and the apps he uses let him change his mind in one click.
+[Open the fake-funds demo](https://tilt-umber.vercel.app/). The supported live path uses a browser-generated demo wallet. The repository version also includes two recorded program outcomes on the opening screen. Expand either log to inspect the actual leverage and limit from the [Rust fixture test](programs/tilt/tests/contract_fixtures.rs).
 
-**Tilt turns those rules into a contract Hugo cannot break in the heat of the moment.** He signs his limits once, while calm: max leverage, max daily loss, allowed markets. From then on, an order that breaks them is **refused on-chain**, whether it comes from our app, a bot or a terminal. Loosening a rule only takes effect a day later; tightening is immediate; **closing a position and withdrawing his money are always allowed**. Neither Hugo nor we can switch it off on the spot.
+[Watch the 35-second walkthrough](app/public/tilt-walkthrough.mp4). It pairs an illustrative interface capture with recorded test outcomes, including the direct Phoenix refusal.
 
-**Live demo, 2 minutes, nothing to install:** https://tilt-umber.vercel.app/ (demo network, fake USDC, a wallet is created in your browser)
+<details>
+<summary>Inspect the Phoenix authority check offline</summary>
 
-[^1]: Jia, Moallemi, Wang, Zeng (Stanford, Columbia), "Who Loses and Why? Market Microstructure of Perpetual Futures", AFT 2026, [paper](https://drops.dagstuhl.de/storage/00lipics/lipics-vol395-aft2026/LIPIcs.AFT.2026.36/LIPIcs.AFT.2026.36.pdf). On-chain data from Hyperliquid, 27 March 2025 to 30 June 2026, the 10 most traded contracts, 729,540 wallets. Phoenix has the same mechanics (an on-chain order book with leverage and liquidations); Tilt is built to measure the same behaviour there.
+The account owner signed a request directly to Phoenix in a separate local integration test. Phoenix returned this program log:
 
-## Try it (judge path)
+```text
+Program EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih failed: Incorrect authority provided
+```
 
-1. Open https://tilt-umber.vercel.app/. A demo wallet is created in your browser with SOL for fees and 10,000 fake USDC.
-2. **My mandate**: keep 5x and 3% per day, click *Sign my mandate and deposit 1,000 USDC*. Your Phoenix account now belongs to the Tilt program, not to your wallet.
-3. **The chart**: live SOL candles (the demo network follows the real market). On the price axis: the price at which **your mandate locks the day**, your liquidation, and every other Phoenix trader's liquidation stacked where it happens.
-4. **Before you click**: Long, 3x. Before signing you see the expected fill on the real order book, the funding rate, Tilt's 1 bp fee, **the program's own verdict** and **your liquidation price after the order**.
-5. Send it: accepted. Try 20x: **refused by the program**, and the refusal is recorded on-chain.
-6. Use the demo price buttons to drop SOL. Once the day's loss passes 3%, any new risk is refused, the 20x revenge trade included. Closing still works.
-7. *Bypass Tilt*: send the order straight to Phoenix with your wallet, as a tilted trader would from a terminal. **Refused too.**
+The [authority test](programs/tilt/tests/invariants.rs) checks the returned error and compares the underlying log against the [receipt shown in the interface](fixtures/phoenix-authority.txt).
 
-## Early feedback
+</details>
 
-> To be filled with real answers only. Nothing here is invented.
+## The one-minute judge path
 
-| Who (perps trader, where) | Tried the demo? | Would they sign a mandate? | In their words |
-|---|---|---|---|
-| _pending_ | | | |
-| _pending_ | | | |
-| _pending_ | | | |
+1. Compare the two recorded orders. On the same demo account, Phoenix filled the first and Tilt refused the second. The recorded example can be inspected while the validator is offline.
+2. In the live simulator, sign the default mandate with the included demo wallet. Compare an order inside the limit with one above it. Open the refusal in the transaction journal.
+3. In **Demo network**, select **Bypass Tilt**. Phoenix checks authority on the same account and refuses the wallet’s direct request. This is the reason the rule survives a change of interface.
 
-**Usage of the public demo**, counted by the demo server and kept apart from our own test runs (scripts and headless browsers): `GET https://tilt-umber.vercel.app/api/usage`. Counting started on 3 December 2026.
+The daily loss threshold uses equity at the time of each order. New exposure can become eligible again if equity recovers within the same day. A separate, optional cooling-off timer enforces a timed pause after qualifying realized losses. The mandate permits risk reductions and withdrawal requests. Actual fills and withdrawal availability depend on Phoenix.
 
-| | Demo wallets | Mandates signed |
-|---|---|---|
-| Visitors | _to fill from `/api/usage` at submission_ | |
+## Evidence of need
 
-## How it answers the judging question
+In a study of ten Hyperliquid contracts, manual traders accounted for 96% of liquidated volume. The paper attributes losses to execution costs, forced exits and fees. It provides context for the problem. Whether adults will repeatedly choose a binding Phoenix mandate remains an open product question. [AFT study](https://drops.dagstuhl.de/storage/00lipics/lipics-vol395-aft2026/LIPIcs.AFT.2026.36/LIPIcs.AFT.2026.36.pdf)
 
-"Could this be a real product that people will actually use?"
+**What has been measured:** the [demo counter](https://tilt-umber.vercel.app/api/usage) counts wallets prepared and mandates observed, grouped by browser or automated user agent. Internal browser trials can appear in the browser total. Independent participant feedback and repeat use have yet to be verified.
 
-| What judges look for | Where | Evidence |
-|---|---|---|
-| A real user and a real problem | top of this page, [Early feedback](#early-feedback) | the Stanford/Columbia study (96% of liquidated volume, $1.11B lost); traders' answers and real usage counts |
-| An end-to-end demo that works | [Try it](#try-it-judge-path), live link | the 19-step script below passes on the public URL; every refusal links to its transaction |
-| A reason to be on Solana | [Why Solana](#why-solana) | the rule binds because a Phoenix account can be owned by a program that reads the real margin in the same transaction |
-| Quality of execution | [How it works](#how-it-works), [Status](#status-honest) | 82 Rust tests, 63 client tests, 27 service tests; real Phoenix mainnet programs in tests and in the demo |
+Participants who voluntarily share their demo creation and settings-review transaction signatures can verify them from the repository root:
+
+```sh
+node services/demonet/scripts/review.ts CREATION_SIGNATURE REVIEW_SIGNATURE
+```
+
+The read-only check compares the owner, mandate, requested settings and block timestamps. A 24-hour interval means 86,400 ledger seconds. Internal trials and prompted follow-ups must be identified separately. Missing history after a validator reset leaves the observation unverified.
 
 ## Why Solana
 
@@ -54,20 +48,20 @@ A risk limit in an app is a setting: the trader can switch it off, or trade some
 - a Phoenix trader account can be **owned by a program** instead of a wallet, so the only way to trade it is through Tilt's rules;
 - Phoenix exposes the **real margin and equity** to other programs **inside the same transaction**, so the rule is checked against the truth at the moment of the trade, not against a cached number.
 
-And because positions are on-chain, the liquidation map is exact: every trader account is read, not estimated.
+The chart displays liquidation levels returned by Hawkeye for the accounts successfully read in a scan.
 
 ## How it works
 
 | Feature | Phoenix primitive | Code |
 |---|---|---|
-| Trader account owned by a program (no admin key) | Phoenix trader account owned by Tilt's `guard` PDA | `programs/tilt/src/processor.rs` (`init_mandate`) |
+| Trader account controlled by the guard PDA | Phoenix trader account owned by Tilt's `guard` PDA | `programs/tilt/src/processor.rs` (`init_mandate`) |
 | Mandate checked before and after each order, in the same transaction | CPI `PlaceMarketOrder`, then **Hawkeye** `ViewMargin` and per-asset views | `processor.rs` (`place_market_order`), `rules.rs` |
 | Refusal is Tilt's, not Phoenix's margin (a 20x is refused even if Phoenix would allow it) | pre-check on the order's own size and mark | `rules.rs` (`precheck`) |
-| Daily loss lock that deposits cannot game | Hawkeye equity, net flows tracked by the program | `rules.rs`, `state.rs` |
+| Daily loss threshold relative to starting equity plus net flows | Hawkeye equity, net flows tracked by the program | `rules.rs`, `state.rs` |
 | Withdraw only to the owner's wallet | Phoenix `Withdraw` to the guard's token account, then a token transfer to the owner, both signed by the PDA | `processor.rs` (`withdraw`) |
 | "Before you click": quote, funding, verdict, post-trade liquidation | Hawkeye `ViewOrderQuote`, `ViewFunding`, `ViewLiquidationPrice` + simulation of the real Tilt transaction | `packages/tilt-client/src/preview.ts` |
-| Exact liquidation map, drawn on the price chart | every Phoenix trader account (`getProgramAccounts`) + Hawkeye per trader | `packages/tilt-client/src/liqmap.ts`, `app/src/components/PriceChart.tsx` |
-| "Mandate locks the day" price line | the program's daily-loss rule solved for price | `packages/tilt-client/src/views.ts` (`lockPriceUsd`) |
+| Reported liquidation levels, drawn on the price chart | every Phoenix trader account (`getProgramAccounts`) + Hawkeye per trader | `packages/tilt-client/src/liqmap.ts`, `app/src/components/PriceChart.tsx` |
+| Daily loss threshold price line | the program's daily-loss rule solved for price | `packages/tilt-client/src/views.ts` (`lockPriceUsd`) |
 | Stop-loss placed with the order, in the same transaction: the most prudent of 1.5 × the 15-min volatility, beyond a cluster of other traders' liquidations (price often sweeps them, then turns), and the mandate's limit; the screen says which | Hawkeye `ViewMarginForAsset` (mark, position) in the program; candles and the liquidation map in the app | `programs/tilt/src/stops.rs`, `packages/tilt-client/src/stoplevel.ts`, `app/src/components/Ticket.tsx` |
 | Trailing stop that only tightens, enforced on-chain; anyone can trigger it, and a trigger can only close (reduce-only, at most 3 % worse than the mark) | CPI `PlaceMarketOrder` signed by the guard PDA | `processor.rs` (`set_stop`, `crank_stop`), keeper in `services/demonet/src/stopkeeper.ts` |
 | Drag the stop on the chart, within the allowed range (between the price and the mandate's limit); released, it is sent on-chain | `set_stop` | `app/src/components/PriceChart.tsx` (`StopHandle`) |
@@ -95,8 +89,8 @@ The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/ap
 
 ## Status (honest)
 
-- **Works, tested:** everything in the judge path, on a local validator running the **real Phoenix mainnet programs** (Eternal, Hawkeye, Ember, Flight), and on the public demo network.
-- **Tests:** 82 Rust tests (rules, stops and orders unit tests; invariant, stop, take-profit, cooling-off, limit-order and Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 63 TypeScript client tests (byte-for-byte contract with the Rust side, stop level, sizing, stats, wallet adapter), 27 service tests, and the end-to-end script (30 checks).
+- **Public run recorded December 3:** the team recorded 30 passing E2E checks against the then-deployed demo. Subsequent local changes require a fresh public run.
+- **Tests:** 83 Rust tests (rules, stops and orders unit tests; invariant, stop, take-profit, cooling-off, limit-order and Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 64 TypeScript client tests (byte-for-byte contract with the Rust side, stop level, sizing, stats, wallet adapter), 31 service tests, and the end-to-end script (30 checks).
 - **Stops are Tilt's, not Phoenix's.** Phoenix has a stop-loss instruction, but its trigger instruction has no published builder and its test fixture uses a dedicated executor key; we could not make it fire on the demo network. Tilt keeps the stop in its own account and lets anyone trigger it. On the demo network a keeper in the ops service does it; on mainnet anyone could run one (no keeper is deployed).
 - **Not on mainnet.** The program is not deployed to mainnet and has not been audited. On mainnet a Flight builder must be onboarded by Phoenix, and the treasury key would be a real one (on the demo network the builder key is public and deterministic).
 - **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`); the oracle follows the real market every 10 s (Hyperliquid's public mid prices, the venue of the study above), and the demo buttons shift it by a bounded factor (0.5x to 1.5x); if the feed is unreachable, prices freeze. Funding is 0. The demo network restarts from scratch if its validator restarts; the usage count is kept across restarts.
@@ -112,7 +106,7 @@ Requires the Solana CLI (`solana-test-validator`, `cargo build-sbf`) and Node (t
 
 ```bash
 npm install
-cd programs/tilt && cargo build-sbf --features demo-clock --sbf-out-dir target/deploy-demo && cargo test && cd ../..
+cd programs/tilt && cargo build-sbf && cargo build-sbf --features demo-clock --sbf-out-dir target/deploy-demo && cargo test && cd ../..
 services/demonet/scripts/local-validator.sh /tmp/tilt-ledger      # validator with Phoenix + Tilt
 (cd services/demonet && node src/main.ts)                         # ops service on :8787 (seeds everything)
 (cd app && TILT_DEV_TARGET=http://127.0.0.1:8787 npx vite)         # app on :5173

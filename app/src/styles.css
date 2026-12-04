@@ -1720,3 +1720,7 @@ kbd {
     white-space: nowrap;
   }
 }
+
+.replay-log { margin: 1rem 0; }
+.replay-log code { display: block; overflow-wrap: anywhere; margin-top: .5rem; }
+.replay-log summary { cursor: pointer; }

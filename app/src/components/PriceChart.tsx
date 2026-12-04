@@ -184,7 +184,7 @@ export function PriceChart({
     const add = (p: number | null, color: string, title: string, style = LineStyle.Solid) => {
       if (p && p > 0) lines.current.push(s.createPriceLine({ price: p, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
     };
-    add(lock, tok("--chart-lock"), "mandate locks the day", LineStyle.Solid);
+    add(lock, tok("--chart-lock"), "daily loss threshold", LineStyle.Solid);
     add(stop, tok("--chart-stop"), "stop", LineStyle.Solid);
     if (plannedStop && (!stop || Math.abs(plannedStop - stop) / plannedStop > 0.001)) add(plannedStop, tok("--chart-stop"), "stop with this order", LineStyle.Dashed);
     add(tp, tok("--chart-tp"), "take-profit", LineStyle.Solid);
@@ -260,7 +260,7 @@ export function PriceChart({
           <i style={{ background: SHORT }} /> shorts liquidated
         </span>
         <span className="muted">
-          {liq ? `every Phoenix account read (${liq.positions.length} positions), liquidation prices by Hawkeye` : "reading Phoenix accounts…"}
+          {liq ? `${liq.positions.length} positions with a reported level · ${liq.traders} accounts scanned · ${liq.unread === undefined ? 'coverage unknown' : `${liq.unread} unread`} · ${new Date(liq.at).toLocaleTimeString()}` : "reading Phoenix accounts…"}
         </span>
         {farMine || farProjected ? (
           <span className="far-liq">

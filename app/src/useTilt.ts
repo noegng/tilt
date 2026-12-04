@@ -127,6 +127,7 @@ export function useTilt() {
   const [loaded, setLoaded] = useState(false);
   const [health, setHealth] = useState<Health | null>(null);
   const [journal, setJournal] = useState<JournalEntry[]>([]);
+  const [onboardStage, setOnboardStage] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [stats, setStats] = useState<TradeStats | null>(null);
   const txLogs = useRef(new Map<string, string[]>());
@@ -244,7 +245,7 @@ export function useTilt() {
                   kind: "refused",
                   by: "tilt",
                   title: `Limit ${o.market.symbol} cancelled by your mandate`,
-                  detail: "When the price reached it, your mandate refused the new risk (day locked, cooling off or leverage). Nothing was traded.",
+                  detail: "When the price reached it, your mandate refused the new risk (daily loss threshold, cooling off or leverage). Nothing was traded.",
                 },
           );
         }
@@ -301,17 +302,6 @@ export function useTilt() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadStats, !!snap?.mandate]);
 
-  // A daily network reset wipes accounts: at boot, forget a journal whose mandate is gone.
-  const bootChecked = useRef(false);
-  useEffect(() => {
-    if (!loaded || !snap || !wallet || bootChecked.current) return;
-    bootChecked.current = true;
-    if (!snap.mandate) {
-      setJournal([]);
-      localStorage.removeItem(journalKey(wallet.address));
-    }
-  }, [loaded, snap, wallet]);
-
   const run = useCallback(
     async (label: string, f: () => Promise<void>) => {
       setBusy(label);
@@ -362,7 +352,14 @@ export function useTilt() {
   const onboard = (limits: Limits) =>
     run("onboard", async () => {
       if (!cfg || !wallet || !accts) return;
-      const prep = await api.prepare(wallet.address);
+      setOnboardStage("Preparing the demo wallet…");
+      log({ kind: "info", title: "Demo wallet preparation requested", detail: "Waiting for the demo server before submitting the mandate." });
+      const prepareTimeout = AbortSignal.timeout(90_000);
+      const prep = await api.prepare(wallet.address, prepareTimeout).catch((error) => {
+        if (prepareTimeout.aborted) throw new Error("Demo wallet preparation timed out. The deposit has not been submitted. Reload with the same demo wallet.");
+        throw error;
+      });
+      setOnboardStage("Signing and confirming the demo deposit…");
       log({
         kind: "info",
         title: walletKind === "demo" ? "Demo wallet ready" : `${walletKind} ready on the demo network`,
@@ -686,6 +683,7 @@ export function useTilt() {
     journal,
     stats,
     busy,
+    onboardStage,
     now,
     chainClock,
     priceOf,
