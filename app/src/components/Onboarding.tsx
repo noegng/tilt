@@ -14,14 +14,15 @@ export function Onboarding({ tilt }: { tilt: Tilt | null }) {
       <div className="hero-scene">
         <section className="hero wrap">
           <div className="hero-text settle">
-            <h1>Set your limits cold</h1>
-            <p className="lead">Choose a limit for one simulated Phoenix account. See who can enforce it when you change interfaces. Fake funds, browser wallet included.</p>
+            <h1>Keep the limit you signed</h1>
+            <p className="lead">An adult Phoenix user can set a rule before a stressful decision. On this simulated account, the rule still holds when the owner changes interfaces.</p>
             <div className="actions">
-              <button type="button" className="primary big" onClick={go}>
-                {tilt ? "Try the demo mandate" : "Check live connection"}
+              <a className="primary big" href="/?view=receipts">See why Phoenix refused</a>
+              <button type="button" className="ghost" onClick={go}>
+                {tilt ? "Open fake-funds simulator" : "Check simulator connection"}
               </button>
               <a className="quiet-link" href="/tilt-walkthrough.mp4">
-                Watch the 35-second walkthrough
+                Watch the recorded decisions
               </a>
             </div>
           </div>
@@ -59,7 +60,7 @@ export function Onboarding({ tilt }: { tilt: Tilt | null }) {
               Before each order you see the fill, the fee, your liquidation price and the program’s verdict.
             </Step>
             <Step title="On tilt, the program says no" shot="/shots/refused.png" alt="A 20x order in the Tilt ticket, with the program's verdict: refused, leverage past the mandate">
-              An order past your limits fails on-chain. Loosening a rule waits a day; tightening is immediate.
+              An order past your limits fails on-chain. A looser rule takes effect after the signed delay. A tighter rule takes effect immediately.
             </Step>
           </ol>
         </div>
@@ -80,10 +81,10 @@ export function Onboarding({ tilt }: { tilt: Tilt | null }) {
                   New risk at or above the daily loss threshold <span>checked on each order</span>
                 </li>
                 <li>
-                  New risk after losing trades in a row <span>your pause</span>
+                  New risk after the chosen number of losing closes within 30 minutes <span>your pause</span>
                 </li>
                 <li>
-                  Loosening a rule <span>waits a day</span>
+                  Loosening a rule <span>waits for the signed delay</span>
                 </li>
               </ul>
             </div>
@@ -159,7 +160,7 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
           The demo prepares a browser wallet with fee tokens and fake USDC. One signature creates your mandate
           on-chain and deposits {dep} USDC into a Phoenix account that only the Tilt program can trade.
         </p>
-        <p>Then try a 20x, drop the price with the demo buttons, and try to go around Tilt from a terminal.</p>
+        <p>The transaction journal shows which program made each decision and why.</p>
         <p className="muted small">Demo network running the real Phoenix programs. No real funds.</p>
       </div>
       <div className="card mandate-form">
@@ -171,7 +172,7 @@ function MandateForm({ tilt }: { tilt: Tilt }) {
         </label>
         <label className="field">
           <span>
-            Max loss per day <strong>{lossPct}%</strong>
+            Daily loss threshold <strong>{lossPct}%</strong>
           </span>
           <input type="range" min={1} max={10} step={0.5} value={lossPct} onChange={(e) => setLossPct(Number(e.target.value))} />
         </label>

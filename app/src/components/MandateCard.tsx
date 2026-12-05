@@ -80,6 +80,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
           (owner: the Tilt program)
         </dd>
       </dl>
+      <a className="quiet-link" href="/?view=receipts" target="_blank" rel="noreferrer">Inspect the recorded authority check</a>
       <Fine>The program signs for this demo account. Your wallet can request changes within its mandate.</Fine>
 
       {pending ? (

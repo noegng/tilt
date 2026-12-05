@@ -4,10 +4,8 @@ mod common;
 
 use common::*;
 use phoenix_rise::ix::types::{OrderFlags, Side};
-use phoenix_rise::ix::constants::{EMBER_PROGRAM_ID, PHOENIX_PROGRAM_ID};
-use phoenix_rise::ix::market_order::{MarketOrderParams, create_place_market_order_ix};
-use phoenix_rise_litesvm_test::{parse_pubkey, parse_pubkeys};
-use solana_compute_budget_interface::ComputeBudgetInstruction;
+use phoenix_rise::ix::constants::EMBER_PROGRAM_ID;
+use phoenix_rise_litesvm_test::parse_pubkey;
 
 const HUGO: &str = "taker1";
 const INTRUDER: &str = "taker0";
@@ -202,33 +200,10 @@ fn i2_the_owner_cannot_bypass_tilt_by_calling_phoenix() {
     let mut c = context();
     let l = btc_mandate(&c);
     let t = onboard(&mut c, HUGO, l, 100);
-    let market = c.market("BTC");
-    let qd = c.fixture_mint("fakeUsdc").decimals;
-    let ticks = market.price_usd_to_ticks(101_000.0, qd) + 1;
-    let p = MarketOrderParams::builder()
-        .trader(t.owner)
-        .trader_account(t.trader_account)
-        .perp_asset_map(parse_pubkey(&c.fixture.addresses.perp_asset_map).unwrap())
-        .orderbook(parse_pubkey(&market.orderbook).unwrap())
-        .spline_collection(parse_pubkey(&market.spline).unwrap())
-        .global_trader_index(parse_pubkeys(&c.fixture.addresses.global_trader_index))
-        .active_trader_buffer(parse_pubkeys(&c.fixture.addresses.active_trader_buffer))
-        .side(Side::Bid)
-        .num_base_lots(200)
-        .num_quote_lots(ticks * market.tick_size_in_quote_lots_per_base_lot * 200)
-        .build()
-        .unwrap();
-    let direct = create_place_market_order_ix(p).unwrap();
-    assert_eq!(direct.program_id, *PHOENIX_PROGRAM_ID);
-    let (err, logs) = send_err(
-        &mut c,
-        vec![ComputeBudgetInstruction::set_compute_unit_limit(1_400_000), direct.into()],
-        "direct Phoenix",
-    );
-    assert!(err.contains("IncorrectAuthority"), "unexpected refusal: {err}");
+    let logs = direct_authority_refusal(&mut c, &t, "BTC", 101_000.0);
     let displayed_log = include_str!("../../../fixtures/phoenix-authority.txt").trim_end();
     assert!(logs.iter().any(|entry| entry == displayed_log), "displayed Phoenix receipt differs from execution");
-    eprintln!("direct Phoenix refused: {err}\n{}", logs.iter().rev().take(3).cloned().collect::<Vec<_>>().join("\n"));
+    eprintln!("direct Phoenix refused:\n{}", logs.iter().rev().take(3).cloned().collect::<Vec<_>>().join("\n"));
 }
 
 #[test]

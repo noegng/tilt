@@ -13,6 +13,7 @@ use phoenix_rise::ix::constants::{
 };
 use phoenix_rise::ix::create_ata::create_associated_token_account_idempotent_ix;
 use phoenix_rise::ix::ember_deposit::{EmberDepositParams, create_ember_deposit_ix};
+use phoenix_rise::ix::market_order::{MarketOrderParams, create_place_market_order_ix};
 use phoenix_rise::ix::register_trader::{RegisterTraderParams, create_register_trader_ix};
 use phoenix_rise::ix::types::{OrderFlags, SelfTradeBehavior, Side};
 use phoenix_rise_litesvm_test::{
@@ -594,4 +595,33 @@ pub fn crank_order_ix(c: &SdkLocalnetContext, t: &Trader, cranker: Pubkey, symbo
 
 pub fn orders(c: &SdkLocalnetContext, t: &Trader) -> tilt::orders::Orders {
     tilt::orders::Orders::decode(&c.account_data(&orders_of(&t.owner))).expect("orders account")
+}
+
+/// Submit the fixture owner’s direct request and verify Phoenix’s authority decision.
+pub fn direct_authority_refusal(c: &mut SdkLocalnetContext, t: &Trader, symbol: &str, price: f64) -> Vec<String> {
+    let market = c.market(symbol);
+    let qd = c.fixture_mint("fakeUsdc").decimals;
+    let ticks = market.price_usd_to_ticks(price, qd) + 1;
+    let p = MarketOrderParams::builder()
+        .trader(t.owner)
+        .trader_account(t.trader_account)
+        .perp_asset_map(parse_pubkey(&c.fixture.addresses.perp_asset_map).unwrap())
+        .orderbook(parse_pubkey(&market.orderbook).unwrap())
+        .spline_collection(parse_pubkey(&market.spline).unwrap())
+        .global_trader_index(parse_pubkeys(&c.fixture.addresses.global_trader_index))
+        .active_trader_buffer(parse_pubkeys(&c.fixture.addresses.active_trader_buffer))
+        .side(Side::Bid)
+        .num_base_lots(200)
+        .num_quote_lots(ticks * market.tick_size_in_quote_lots_per_base_lot * 200)
+        .build()
+        .unwrap();
+    let direct = create_place_market_order_ix(p).unwrap();
+    assert_eq!(direct.program_id, *PHOENIX_PROGRAM_ID);
+    let (err, logs) = send_err(
+        c,
+        vec![ComputeBudgetInstruction::set_compute_unit_limit(1_400_000), direct.into()],
+        "direct Phoenix",
+    );
+    assert!(err.contains("IncorrectAuthority"), "unexpected refusal: {err}");
+    logs
 }

@@ -1,31 +1,20 @@
-# Tilt · A risk mandate for one Phoenix account
+# Tilt · A limit that follows one Phoenix account
 
-An adult who already uses perpetual futures can choose limits in advance. Tilt gives one simulated Phoenix account to a Solana program that checks those limits when an order executes. Changing the interface preserves the mandate on that account. Other accounts remain independent.
+An adult Phoenix user wants a decision made while calm to hold during a stressful session. With Tilt, the owner chooses limits in advance and assigns one account to a Solana program. Switching interfaces preserves the rule on that account. Other accounts remain independent.
 
-[Open the fake-funds demo](https://tilt-umber.vercel.app/). The supported live path uses a browser-generated demo wallet. The repository version also includes two recorded program outcomes on the opening screen. Expand either log to inspect the actual leverage and limit from the [Rust fixture test](programs/tilt/tests/contract_fixtures.rs).
+[Inspect the three recorded decisions](https://tilt-umber.vercel.app/?view=receipts) · [Watch the 24-second walkthrough](app/public/tilt-walkthrough.mp4) · [Open the fake-funds simulator](https://tilt-umber.vercel.app/)
 
-[Watch the 35-second walkthrough](app/public/tilt-walkthrough.mp4). It pairs an illustrative interface capture with recorded test outcomes, including the direct Phoenix refusal.
+## What the judge can verify
 
-<details>
-<summary>Inspect the Phoenix authority check offline</summary>
+| Same account, signed limit 5× | Outcome |
+|---|---|
+| An order within the mandate | Phoenix filled it. Tilt measured 0.3× leverage. |
+| A second order projected at 7.8× | Tilt refused it with code 6001. |
+| A request signed by the wallet and sent directly to Phoenix | Phoenix rejected the request because the wallet lacked authority on this account. |
 
-The account owner signed a request directly to Phoenix in a separate local integration test. Phoenix returned this program log:
+All three receipts come from one local SOL-PERP integration run with the Phoenix binaries in LiteSVM. The read-only view works after the front loads, independently of the validator. The video records that view. In the live simulator the transaction journal shows each new result. [Receipt generator](programs/tilt/tests/contract_fixtures.rs) · [Generated logs and account address](fixtures/tilt-contract.json)
 
-```text
-Program EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih failed: Incorrect authority provided
-```
-
-The [authority test](programs/tilt/tests/invariants.rs) checks the returned error and compares the underlying log against the [receipt shown in the interface](fixtures/phoenix-authority.txt).
-
-</details>
-
-The repository build includes a read-only entry at `/?view=receipts`. It opens the recorded decisions directly and can be shared without asking a reviewer to initialize a wallet or connect to a validator.
-
-## The one-minute judge path
-
-1. Compare the two recorded orders. On the same demo account, Phoenix filled the first and Tilt refused the second. The recorded example can be inspected while the validator is offline.
-2. In the live simulator, sign the default mandate with the included demo wallet. Compare an order inside the limit with one above it. Open the refusal in the transaction journal.
-3. In **Demo network**, select **Bypass Tilt**. Phoenix checks authority on the same account and refuses the wallet’s direct request. This is the reason the rule survives a change of interface.
+During the hackathon we built the mandate and its atomic checks, the client, the simulator and the demo operator. Phoenix Rise supplied the protocol, reference examples and test harness. The prior-work declaration below lists the preparation spikes.
 
 The daily loss threshold uses equity at the time of each order. New exposure can become eligible again if equity recovers within the same day. A separate, optional cooling-off timer enforces a timed pause after qualifying realized losses. The mandate permits risk reductions and withdrawal requests. Actual fills and withdrawal availability depend on Phoenix.
 
@@ -34,14 +23,6 @@ The daily loss threshold uses equity at the time of each order. New exposure can
 In a study of ten Hyperliquid contracts, manual traders accounted for 96% of liquidated volume. The paper attributes losses to execution costs, forced exits and fees. It provides context for the problem. Whether adults will repeatedly choose a binding Phoenix mandate remains an open product question. [AFT study](https://drops.dagstuhl.de/storage/00lipics/lipics-vol395-aft2026/LIPIcs.AFT.2026.36/LIPIcs.AFT.2026.36.pdf)
 
 **What has been measured:** the [demo counter](https://tilt-umber.vercel.app/api/usage) counts wallets prepared and mandates observed, grouped by browser or automated user agent. Internal browser trials can appear in the browser total. Independent participant feedback and repeat use have yet to be verified.
-
-Participants who voluntarily share their demo creation and settings-review transaction signatures can verify them from the repository root:
-
-```sh
-node services/demonet/scripts/review.ts CREATION_SIGNATURE REVIEW_SIGNATURE
-```
-
-The read-only check compares the owner, mandate, requested settings and block timestamps. A 24-hour interval means 86,400 ledger seconds. Internal trials and prompted follow-ups must be identified separately. Missing history after a validator reset leaves the observation unverified.
 
 ## Why Solana
 
@@ -52,7 +33,9 @@ A risk limit in an app is a setting: the trader can switch it off, or trade some
 
 The chart displays liquidation levels returned by Hawkeye for the accounts successfully read in a scan.
 
-## How it works
+<details>
+<summary>Implementation by feature and Phoenix primitive</summary>
+
 
 | Feature | Phoenix primitive | Code |
 |---|---|---|
@@ -87,18 +70,20 @@ The chart displays liquidation levels returned by Hawkeye for the accounts succe
                (oracle following the real market, maker ladder, 18 ordinary traders, Flight builder, faucet, usage count)
 ```
 
-The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/api node services/demonet/scripts/e2e.ts` (30 checks).
+</details>
 
-## Status (honest)
+The operator can verify the live simulator with `API_URL=https://tilt-umber.vercel.app/api node services/demonet/scripts/e2e.ts` (30 checks).
 
-- **Public run recorded December 3:** the team recorded 30 passing E2E checks against the then-deployed demo. Subsequent local changes require a fresh public run.
-- **Tests:** 83 Rust tests (rules, stops and orders unit tests; invariant, stop, take-profit, cooling-off, limit-order and Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 65 TypeScript client tests (byte-for-byte contract with the Rust side, stop level, sizing, stats, wallet adapter), 33 service tests, and the end-to-end script (30 checks).
+## Verification and limits
+
+- **December 5, previous public build.** The team recorded 29/30 E2E checks on the first attempt while a keeper action was pending, then 30/30 on retry. Later interface changes require a fresh public check.
+- **December 5, local build.** 83 Rust tests passed using the cached Phoenix binaries, plus 70 client tests and 33 operator tests. Three automated passes opened the production receipts page in local WebKit at 1280, 390 and 1280 CSS pixels. Each pass inspected all three decisions. These were internal checks. Independent adoption and retention remain unmeasured.
 - **Stops are Tilt's, not Phoenix's.** Phoenix has a stop-loss instruction, but its trigger instruction has no published builder and its test fixture uses a dedicated executor key; we could not make it fire on the demo network. Tilt keeps the stop in its own account and lets anyone trigger it. On the demo network a keeper in the ops service does it; on mainnet anyone could run one (no keeper is deployed).
 - **Not on mainnet.** The program is not deployed to mainnet and has not been audited. On mainnet a Flight builder must be onboarded by Phoenix, and the treasury key would be a real one (on the demo network the builder key is public and deterministic).
 - **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`); the oracle follows the real market every 10 s (Hyperliquid's public mid prices, the venue of the study above), and the demo buttons shift it by a bounded factor (0.5x to 1.5x); if the feed is unreachable, prices freeze. Funding is 0. The demo network restarts from scratch if its validator restarts; the usage count is kept across restarts.
 - **Limit orders fill "at the limit, fees included":** the order is an IOC whose quote budget is bounded by the limit, so on a thin book it can fill a lot short (seen in tests: 24 of 25 lots). It never pays more than the limit.
 - **Real wallets:** discovery and signing are tested against a fake Wallet Standard wallet; Phantom **refuses** to sign on this custom network: it simulates every transaction on mainnet, where the demo accounts do not exist, and blocks it as "This dApp could be malicious" (checked by hand on 3 Dec). The demo key is the supported path; Backpack or Solflare pointed at a custom RPC are to verify.
-- **Known Phoenix constraint:** right after a deposit, Phoenix blocks collateral transfers for ~150 slots, and so Flight's fee transfer. The client then sends the order directly to Phoenix, without the fee, instead of failing (`routeOrder`).
+- **Known Phoenix constraint:** right after a deposit, Phoenix blocks collateral transfers for ~150 slots, and so Flight's fee transfer. Tilt then uses its guarded Phoenix route without the Flight fee (`routeOrder`).
 - **Fees:** the study above finds fees are retail's largest cost. Tilt's fee is 1 bp, and the mandate targets liquidation losses and revenge trading, not fees.
 - **Liquidation map on mainnet:** it needs an RPC that allows `getProgramAccounts` on Phoenix (to verify).
 

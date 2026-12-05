@@ -1859,3 +1859,16 @@ kbd {
     animation: none;
   }
 }
+
+.decision-list { margin: 0; padding: 0; list-style: none; }
+.decision-list button {
+  width: 100%; text-align: left; padding: var(--space-sm); color: var(--color-ink-2);
+  background: transparent; border: 0; border-top: 1px solid var(--color-rule-2); cursor: pointer;
+}
+.decision-list button[aria-pressed="true"] { color: var(--color-ink); background: var(--color-paper-2); box-shadow: inset 3px 0 var(--color-accent); }
+.decision-result, .decision-log { color: var(--color-ink-2); font-size: var(--text-sm); }
+.decision-result strong { color: var(--color-ink); font-size: var(--text-lg); }
+.decision-result code, .decision-log code { display: block; overflow-wrap: anywhere; margin-block: .5em; }
+.decision-result code { background: var(--color-paper); padding: var(--space-sm); }
+.decision-log summary { cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
+.actions a.primary { display: inline-flex; align-items: center; text-decoration: none; }

@@ -9,11 +9,12 @@ if (receiptsOnly) {
   root.render(
     <main className="hero wrap">
       <div className="hero-text">
-        <h1>One account, one signed limit</h1>
-        <p className="lead">Compare two recorded orders and inspect the program’s decision. Then see what happened when the wallet contacted Phoenix directly.</p>
+        <span className="name">Tilt</span>
+        <h1>The limit follows the account</h1>
+        <p className="lead">An account owner set a limit while calm. Could the same wallet ignore it later by switching interfaces? Inspect the three decisions. Other accounts stay independent.</p>
         <a className="quiet-link" href="/">Open the fake-funds simulator</a>
       </div>
-      <Replay />
+      <Replay showAuthority />
     </main>,
   );
 } else {

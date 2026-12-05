@@ -1,43 +1,47 @@
-import authorityLog from "../../../fixtures/phoenix-authority.txt?raw";
-import contract from "../../../fixtures/tilt-contract.json";
-import { parseTiltEvents } from "@tilt/client";
 import { useState } from "react";
-import { LimitBar } from "./LimitBar.tsx";
+import contract from "../../../fixtures/tilt-contract.json";
+import { parseTiltEvents } from "@tilt/client/logs";
+import { short } from "../lib/format.ts";
 
-export function Replay() {
-  const [i, setI] = useState(0);
-  const line = i === 0 ? contract.logs.ok : contract.logs.refused;
-  const event = parseTiltEvents([line])[0];
-  const leverage = Number(event.fields.lev_x100) / 100;
-  const limit = Number(event.fields.limit_lev_x100) / 100;
-  const accepted = event.kind === "OK";
+const { ok, refused, direct } = contract.logs;
+const [fill, rejection] = parseTiltEvents([ok, refused]);
+const multiple = (value: string) => (Number(value) / 100).toFixed(1) + "×";
+const limit = multiple(fill.fields.limit_lev_x100);
+const decisions = [
+  { title: "Phoenix filled the order", reason: `The account reached ${multiple(fill.fields.lev_x100)} leverage, inside its signed limit.`, log: ok },
+  { title: "Tilt refused the next order", reason: `Projected leverage reached ${multiple(rejection.fields.lev_x100)}. The limit was ${limit}.`, log: refused },
+  { title: "Phoenix refused the wallet", reason: "The owner sent a request directly to Phoenix. Only Tilt could authorize it for this account.", log: direct },
+];
+
+export function Replay({ showAuthority = false }: { showAuthority?: boolean }) {
+  const account = contract.derived.traderAccount;
+  const [selected, setSelected] = useState(showAuthority ? 2 : 0);
+  const decision = decisions[selected];
   return (
-    <figure className="replay" aria-label="Recorded program results">
-      <div className="replay-head">
-        <strong>Recorded test · SOL-PERP</strong>
-        <span className="num">Limit {limit.toFixed(1)}x</span>
-      </div>
-      <div className="replay-order" aria-live="polite">
-        <span className="replay-label">{leverage.toFixed(1)}x</span>
-        <span className={`replay-stamp ${accepted ? "ok" : "bad"}`}>{accepted ? "Filled" : "Refused"}</span>
-      </div>
-      <LimitBar value={leverage} max={limit} label="Leverage checked against the mandate" />
-      <figcaption className={`replay-why ${accepted ? "" : "bad"}`}>
-        {accepted ? "Phoenix filled the first simulated order." : "The next order exceeded the same account’s limit. Tilt refused it before execution."}
+    <figure className="replay" aria-label="Three decisions on one Phoenix demo account">
+      <figcaption className="replay-head">
+        <strong>Recorded simulation · SOL-PERP</strong>
+        <span className="num">Limit {limit}</span>
       </figcaption>
-      <details className="replay-log">
-        <summary>Inspect program log</summary>
-        <code>{line}</code>
-        <p>Captured by the Rust integration test in LiteSVM with the Phoenix binaries.</p>
+      <details className="decision-log">
+        <summary>Phoenix account {short(account)}</summary>
+        <code>{account}</code>
+        <p>One LiteSVM integration run with Phoenix’s program binaries and simulated funds.</p>
       </details>
-      <button type="button" className="ghost" onClick={() => setI(i === 0 ? 1 : 0)}>
-        {i === 0 ? "Compare an order over the limit" : "Show the order within the limit"}
-      </button>
-      <details className="replay-log">
-        <summary>What if the owner switches interfaces?</summary>
-        <p>In a separate test the wallet sent its request straight to Phoenix. Only the program could authorize it on this account.</p>
-        <code>{authorityLog.trim()}</code>
-      </details>
+      <ol className="decision-list" aria-label="Choose a recorded decision">
+        {decisions.map(({ title }, index) => (
+          <li key={title}>
+            <button type="button" aria-pressed={selected === index} onClick={() => setSelected(index)}>
+              {title}
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div className="decision-result" aria-live="polite">
+        <strong>{decision.title}</strong>
+        <p>{decision.reason}</p>
+        <code>{decision.log}</code>
+      </div>
     </figure>
   );
 }

@@ -49,6 +49,8 @@ fn write_contract_fixtures() {
     let ixs = order_ix(&c, &t, t.owner, "SOL", Side::Bid, 500, 160.0, OrderFlags::None);
     let (_, refused_logs) = send(&mut c, ixs).expect_err("refused");
     let refused_line = tilt_line(&refused_logs, "REFUSED").to_string();
+    let direct_logs = direct_authority_refusal(&mut c, &t, "SOL", 160.0);
+    let direct_line = direct_logs.iter().find(|line| line.as_str() == include_str!("../../../fixtures/phoenix-authority.txt").trim_end()).expect("Phoenix authority receipt");
     // A trailing stop on the SOL long, then a crank above it.
     let extras = tilt::stops::Extras {
         tp_ticks: price_ticks(&c, "SOL", 170.0),
@@ -160,7 +162,7 @@ fn write_contract_fixtures() {
     }}
   }},
   "flightBuilder": {{ "authority": "{bauth}", "traderAccount": "{btrader}" }},
-  "logs": {{ "ok": {ok}, "refused": {refused}, "stopSet": {stopset}, "stopCrank": {stopcrank}, "orderPlaced": {oplaced}, "orderCrank": {ocrank} }},
+  "logs": {{ "ok": {ok}, "refused": {refused}, "direct": {direct}, "stopSet": {stopset}, "stopCrank": {stopcrank}, "orderPlaced": {oplaced}, "orderCrank": {ocrank} }},
   "instructions": [
     {examples}
   ]
@@ -244,6 +246,7 @@ fn write_contract_fixtures() {
         ca = m.created_at,
         ok = serde_like(&ok_line),
         refused = serde_like(&refused_line),
+        direct = serde_like(direct_line),
     );
     let out = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/tilt-contract.json");
     std::fs::write(&out, json).unwrap();
