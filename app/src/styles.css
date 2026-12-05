@@ -1130,7 +1130,6 @@ input[type="range"]:focus-visible {
   line-height: 1;
   cursor: help;
 }
-.info-btn:hover,
 .info.open .info-btn {
   color: var(--color-ink);
   border-color: var(--color-ink-2);
@@ -1161,9 +1160,8 @@ input[type="range"]:focus-visible {
   visibility: hidden;
   transition: opacity var(--dur-micro) var(--ease-out);
 }
-.info:hover .info-pop,
-.info:focus-within .info-pop,
-.info.open .info-pop {
+.info.open .info-pop,
+.info:has(.info-btn:focus-visible) .info-pop {
   opacity: 1;
   visibility: visible;
 }
@@ -1843,6 +1841,17 @@ kbd {
   from {
     opacity: 0;
     transform: translateY(-6px);
+  }
+}
+/* Hover only where there is a real hover (mouse, trackpad); on touch the tap decides. */
+@media (hover: hover) {
+  .info:hover .info-pop {
+    opacity: 1;
+    visibility: visible;
+  }
+  .info-btn:hover {
+    color: var(--color-ink);
+    border-color: var(--color-ink-2);
   }
 }
 @media (prefers-reduced-motion: reduce) {

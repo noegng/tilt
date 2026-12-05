@@ -4,7 +4,8 @@ import { type ReactNode, createContext, useContext, useEffect, useId, useRef, us
 export const DetailsContext = createContext(false);
 export const useDetails = () => useContext(DetailsContext);
 
-/** ⓘ bubble, shown in sober mode only. Hover or focus opens it; a click pins it (touch). */
+/** ⓘ bubble, shown in sober mode only. Mouse: hover shows it, nothing to click. Touch: a tap opens or closes it.
+ *  Keyboard: shown while the button has visible focus. */
 export function Info({ children, label = "More information" }: { children: ReactNode; label?: string }) {
   const details = useDetails();
   const [pinned, setPinned] = useState(false);
@@ -36,7 +37,8 @@ export function Info({ children, label = "More information" }: { children: React
   if (details) return null;
   return (
     <span ref={ref} className={`info ${pinned ? "open" : ""}`} onPointerEnter={place} onFocus={place}>
-      <button type="button" className="info-btn" aria-label={label} aria-describedby={id} aria-expanded={pinned} onClick={() => {
+      <button type="button" className="info-btn" aria-label={label} aria-describedby={id} aria-expanded={pinned} onPointerUp={(e) => {
+          if (e.pointerType === "mouse") return;
           place();
           setPinned((x) => !x);
         }}>
