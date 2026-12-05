@@ -76,6 +76,27 @@ class HttpError extends Error {
   }
 }
 
+export async function prepareInQueue(ops: Pick<Ops, "log" | "serial" | "prepare">, owner: ReturnType<typeof address>, disconnected: () => boolean) {
+  const receivedAt = Date.now();
+  ops.log("prepare queued", { owner });
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const queueDeadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      ops.log("prepare queue timeout", { owner, waitMs: Date.now() - receivedAt });
+      reject(new HttpError(503, "Demo wallet preparation queue is busy. Try again with the same demo wallet."));
+    }, 15_000);
+  });
+  const preparation = ops.serial(async () => {
+    clearTimeout(timer);
+    if (expired || Date.now() - receivedAt >= 15_000 || disconnected()) throw new HttpError(503, "Preparation request expired in the queue");
+    ops.log("prepare started", { owner, waitMs: Date.now() - receivedAt });
+    return ops.prepare(owner);
+  });
+  return await Promise.race([preparation, queueDeadline]).finally(() => clearTimeout(timer));
+}
+
 const json = (res: ServerResponse, status: number, data: unknown) => {
   res.writeHead(status, {
     "content-type": "application/json",
@@ -131,7 +152,7 @@ export function startServer(ops: Ops, cfg: ServerConfig, port: number, host = "1
         }
         if (!ops.seeded) throw new HttpError(503, "demo network is starting, retry in a minute");
         if (!preparePerOwner.allow(owner) || !prepareGlobal.allow("all")) throw new HttpError(429, "too many requests");
-        const r = await ops.serial(() => ops.prepare(owner));
+        const r = await prepareInQueue(ops, owner, () => res.destroyed);
         const client = clientKind(req.headers["user-agent"]);
         ops.usage.wallet(owner, client, Date.now());
         ops.log("usage", { event: "demo-wallet", client });

@@ -26,9 +26,9 @@ export async function sendTx(
   rpc: TiltRpc,
   ixs: Instruction[],
   feePayer: TransactionSigner,
-  opts: { skipPreflight?: boolean; timeoutMs?: number } = {},
+  opts: { skipPreflight?: boolean; timeoutMs?: number; onSubmitted?: (signature: string) => void; abortSignal?: AbortSignal } = {},
 ): Promise<TxResult> {
-  const { value: bh } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+  const { value: bh } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send({ abortSignal: opts.abortSignal });
   const msg = pipe(
     createTransactionMessage({ version: 0 }),
     (m) => setTransactionMessageFeePayerSigner(feePayer, m),
@@ -44,21 +44,24 @@ export async function sendTx(
         skipPreflight: opts.skipPreflight ?? false,
         preflightCommitment: "confirmed",
       })
-      .send();
+      .send({ abortSignal: opts.abortSignal });
   } catch (e) {
+    if (opts.abortSignal?.aborted) throw e;
     const ctx = isSolanaError(e) ? (e.context as { logs?: string[] }) : {};
     return { signature, ok: false, landed: false, logs: ctx.logs?.length ? ctx.logs : [String(e)] };
   }
+  opts.onSubmitted?.(signature);
   const t0 = Date.now();
   while (Date.now() - t0 < (opts.timeoutMs ?? 60_000)) {
-    const { value } = await rpc.getSignatureStatuses([signature]).send();
+    const { value } = await rpc.getSignatureStatuses([signature]).send({ abortSignal: opts.abortSignal });
     const st = value[0];
     if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
       let logs: string[] = [];
       for (let i = 0; i < 10 && logs.length === 0; i++) {
         const t = await rpc
           .getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0, encoding: "json" })
-          .send();
+          .send({ abortSignal: opts.abortSignal }).catch(() => null);
+        if (opts.abortSignal?.aborted) break;
         if (t) logs = [...(t.meta?.logMessages ?? [])];
         else await sleep(300);
       }

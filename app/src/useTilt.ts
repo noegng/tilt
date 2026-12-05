@@ -351,7 +351,7 @@ export function useTilt() {
 
   const onboard = (limits: Limits) =>
     run("onboard", async () => {
-      if (!cfg || !wallet || !accts) return;
+      if (!cfg || !wallet || !accts || !rpc) throw new Error("The demo wallet is still connecting.");
       setOnboardStage("Preparing the demo wallet…");
       log({ kind: "info", title: "Demo wallet preparation requested", detail: "Waiting for the demo server before submitting the mandate." });
       const prepareTimeout = AbortSignal.timeout(90_000);
@@ -359,7 +359,7 @@ export function useTilt() {
         if (prepareTimeout.aborted) throw new Error("Demo wallet preparation timed out. The deposit has not been submitted. Reload with the same demo wallet.");
         throw error;
       });
-      setOnboardStage("Signing and confirming the demo deposit…");
+      setOnboardStage(walletKind === "demo" ? "Signing with the demo wallet…" : "Waiting for your wallet signature…");
       log({
         kind: "info",
         title: walletKind === "demo" ? "Demo wallet ready" : `${walletKind} ready on the demo network`,
@@ -367,12 +367,26 @@ export function useTilt() {
         signature: prep.signature,
       });
       const amount = BigInt(ONBOARD_DEPOSIT_USDC) * USDC;
-      const r = await send([
+      const depositTimeout = AbortSignal.timeout(90_000);
+      const r = await sendTx(rpc, [
         setComputeUnitLimitIx(400_000),
         initMandateIx(wallet, accts.t, limits),
         emberDepositIx(wallet, cfg, accts.ownerUsdc, accts.t.ownerToken, amount),
         depositIx(wallet, accts.t, cfg.env, amount),
-      ]);
+      ], wallet, {
+        abortSignal: depositTimeout,
+        onSubmitted(signature) {
+          setOnboardStage("Deposit sent · waiting for confirmation…");
+          log({ kind: "info", title: "Demo deposit sent", detail: "Waiting for the demo network to confirm your mandate.", signature });
+        },
+      }).catch((error) => {
+        if (depositTimeout.aborted) throw new Error("Deposit status unknown. Reload with the same demo wallet to check your mandate.");
+        throw error;
+      });
+      if (!r.landed && r.logs.includes("No confirmation after 60 s")) {
+        log({ kind: "error", title: "Deposit confirmation pending", detail: "Reload with the same demo wallet to check your mandate.", signature: r.signature });
+        return;
+      }
       const names = limits.markets.map((id) => cfg.markets.find((m) => m.assetId === id)?.symbol).join(", ");
       report(r, "Mandate signed, 1,000 USDC deposited", `Max leverage ${lev(limits.maxLeverageX100)}, max loss ${pctBps(limits.maxDailyLossBps)} per day, markets ${names}.`);
     });
