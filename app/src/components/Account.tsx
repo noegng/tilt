@@ -1,3 +1,4 @@
+import { Fine, Info, useDetails } from "./Info.tsx";
 import { useState } from "react";
 import { type Position, StopReason, atR, clampStop, clampTp, lockPriceUsd } from "@tilt/client";
 import { lev, price, qty, usd } from "../lib/format.ts";
@@ -9,8 +10,14 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card">
       <div className="card-head">
-        <h2>Account</h2>
-        <span className="muted small">read by Hawkeye, Phoenix’s risk engine</span>
+        <h2>
+          Account{" "}
+          <Info>
+            Read by Hawkeye, Phoenix’s risk engine. Tilt never locks your money, only your risk-taking. Phoenix holds a deposit for ~150
+            slots before it can leave.
+          </Info>
+        </h2>
+        {useDetails() ? <span className="muted small">read by Hawkeye, Phoenix’s risk engine</span> : null}
       </div>
       <div className="kpis">
         <div>
@@ -46,7 +53,7 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
           {tilt.busy === "deposit" ? "Depositing…" : "Deposit (USDC)"}
         </button>
       </div>
-      <p className="fine">Tilt never locks your money, only your risk-taking. Phoenix holds a deposit for ~150 slots before it can leave.</p>
+      <Fine>Tilt never locks your money, only your risk-taking. Phoenix holds a deposit for ~150 slots before it can leave.</Fine>
     </section>
   );
 }
@@ -122,7 +129,9 @@ function OpenOrders({ tilt }: { tilt: Tilt }) {
   const s = tilt.snap!;
   return (
     <div className="orders">
-      <h3>Limit orders kept by Tilt</h3>
+      <h3>
+        Limit orders kept by Tilt <Info>Checked against your mandate when the price reaches them, not now.</Info>
+      </h3>
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -162,7 +171,7 @@ function OpenOrders({ tilt }: { tilt: Tilt }) {
           </tbody>
         </table>
       </div>
-      <p className="fine">Checked against your mandate when the price reaches them, not now.</p>
+      <Fine>Checked against your mandate when the price reaches them, not now.</Fine>
     </div>
   );
 }

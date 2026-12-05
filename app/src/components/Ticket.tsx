@@ -1,3 +1,4 @@
+import { Fine, Info } from "./Info.tsx";
 import { Side, StopReason, atR, capAfterOrder, clampStop, clampTp, rMultiple, dayBudget, noiseRate, sizeFromRisk, suggestStop } from "@tilt/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
@@ -30,7 +31,7 @@ export function Ticket({
   onProjected,
   draggedStop,
   draggedTp,
-  pro = false,
+  details = false,
 }: {
   tilt: Tilt;
   symbol: string;
@@ -39,8 +40,8 @@ export function Ticket({
   draggedStop?: { price: number; n: number } | null;
   /** a take-profit dragged on the chart */
   draggedTp?: { price: number; n: number } | null;
-  /** pro mode: keyboard shortcuts */
-  pro?: boolean;
+  /** details mode: explanations inline (sober otherwise) */
+  details?: boolean;
 }) {
   const cfg = tilt.cfg!;
   const s = tilt.snap!;
@@ -288,8 +289,12 @@ export function Ticket({
       ? `${side === Side.Bid ? "Long" : "Short"} ${symbol} · ${usd(sized?.riskUsd ?? 0, 0)} at risk`
       : `${side === Side.Bid ? "Long" : "Short"} ${symbol} ${multiple}x`) + (isLimit ? `, limit ${price(limitPrice)}` : "");
   const busy = tilt.busy === `order-${symbol}`;
+  const tiltFee = cfg.flightBuilder
+    ? `Tilt fee: ${cfg.flightBuilder.feeBps} bp ≈ ${usd((notional * cfg.flightBuilder.feeBps) / 10_000)}, charged by Phoenix Flight`
+    : null;
+  const funding = `Funding ${symbol}: ${f ? `${pctSigned(f.currentPct)} now, ${pctSigned(f.projected1hPct)} projected over 1 h` : "…"}`;
 
-  // Pro mode shortcuts: B / S pick the side, Enter sends, Shift+X closes everything.
+  // Shortcuts: B / S pick the side, Enter sends, Shift+X closes everything.
   const send = () =>
     isLimit
       ? tilt.actions.placeLimit(symbol, side, notional, limitPrice, label, opensOrAdds ? plan : null)
@@ -300,7 +305,6 @@ export function Ticket({
   const canSendRef = useRef(canSend);
   canSendRef.current = canSend;
   useEffect(() => {
-    if (!pro) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA");
@@ -308,7 +312,7 @@ export function Ticket({
       if (!typing && (e.key === "b" || e.key === "B")) setSide(Side.Bid);
       else if (!typing && (e.key === "s" || e.key === "S")) setSide(Side.Ask);
       else if (e.key === "X" && e.shiftKey && !typing) tilt.actions.closeAll();
-      else if (e.key === "Enter" && canSendRef.current && (!typing || el?.closest(".ticket"))) {
+      else if (e.key === "Enter" && canSendRef.current && !el?.closest("button, a, select, summary") && (!typing || el?.closest(".ticket"))) {
         e.preventDefault();
         sendRef.current();
       }
@@ -316,7 +320,7 @@ export function Ticket({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pro]);
+  }, []);
 
   return (
     <>
@@ -383,9 +387,18 @@ export function Ticket({
               />
               <span className="muted small">{live > 0 ? `${pctSigned(((limitPrice - live) / live) * 100)} from ${price(live)}` : ""}</span>
             </div>
-            <div className="small muted explain">
-              Kept by Tilt, not on the book: when the price gets there, your mandate is checked at that moment, then the order fills with its stop, or is cancelled.
-            </div>
+            {details ? (
+              <div className="small muted explain">
+                Kept by Tilt, not on the book: when the price gets there, your mandate is checked at that moment, then the order fills with its stop, or is cancelled.
+              </div>
+            ) : (
+              <div className="small muted">
+                Kept by Tilt, checked when it fills{" "}
+                <Info>
+                  Kept by Tilt, not on the book: when the price gets there, your mandate is checked at that moment, then the order fills with its stop, or is cancelled.
+                </Info>
+              </div>
+            )}
           </div>
         ) : null}
         <div className="size-mode">
@@ -448,7 +461,9 @@ export function Ticket({
                   : `Held at your mandate's ${lev(m.active.maxLeverageX100)}: ${usd(sized.riskUsd)} at risk.`}
               </div>
             ) : (
-              <div className="small muted explain">The stop is set by the market; the size makes a stop-out cost what you chose.</div>
+              details ? (
+                <div className="small muted explain">The stop is set by the market; the size makes a stop-out cost what you chose.</div>
+              ) : null
             )}
           </div>
         ) : (
@@ -595,13 +610,15 @@ export function Ticket({
         ) : null}
 
         <div className="before">
-          <h3>Before you click</h3>
+          {details ? <h3>Before you click</h3> : null}
           <ul>
+            {details ? (
             <li className="detail">
               Size: <strong>{usd(notional, 0)}</strong> ≈{" "}
               {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol},
               {isLimit ? ` fills at ${price(limitPrice)} or better` : ` limit price ${price(p * (side === Side.Bid ? 1.01 : 0.99))} (1%)`}
             </li>
+            ) : null}
             <li>
               Leverage after the order:{" "}
               <strong
@@ -647,19 +664,21 @@ export function Ticket({
               )}
             </li>
             )}
-            {cfg.flightBuilder ? (
-              <li className="detail">
-                Tilt fee: {cfg.flightBuilder.feeBps} bp ≈ {usd((notional * cfg.flightBuilder.feeBps) / 10_000)}, charged by Phoenix Flight
+            {details ? (
+              <>
+                {tiltFee ? <li className="detail">{tiltFee}</li> : null}
+                <li className="detail">{funding}</li>
+              </>
+            ) : (
+              <li className="muted small">
+                Size, fees and funding{" "}
+                <Info label="Size, fees and funding">
+                  Size {usd(notional, 0)} ≈ {p ? qty(notional / p, market.baseLotDecimals) : "—"} {symbol},
+                  {isLimit ? ` fills at ${price(limitPrice)} or better` : ` limit price ${price(p * (side === Side.Bid ? 1.01 : 0.99))} (1%)`}.
+                  {tiltFee ? <> {tiltFee}.</> : null} {funding}.
+                </Info>
               </li>
-            ) : null}
-            <li className="detail">
-              Funding {symbol}:{" "}
-              {f ? (
-                `${pctSigned(f.currentPct)} now, ${pctSigned(f.projected1hPct)} projected over 1 h`
-              ) : (
-                <span className="muted">…</span>
-              )}
-            </li>
+            )}
             {pos?.liquidationUsd ? (
               <li>
                 Your {symbol} position is liquidated at{" "}
@@ -710,9 +729,7 @@ export function Ticket({
                 </span>
               )}
             </div>
-            <div className="fine">
-              The real transaction, simulated on the network; nothing is sent.
-            </div>
+            <Fine as="div">The real transaction, simulated on the network; nothing is sent.</Fine>
           </div>
           )}
           {warnings.length && !v ? (
@@ -727,10 +744,7 @@ export function Ticket({
             </div>
           ) : null}
           {v && !v.ok ? (
-            <div className="fine">
-              You can still send it to see for yourself: the refusal is
-              recorded on-chain.
-            </div>
+            <div className="fine">You can still send it: the refusal is recorded on-chain.</div>
           ) : null}
         </div>
 
@@ -741,7 +755,7 @@ export function Ticket({
         >
           {busy ? "Sending…" : label}
         </button>
-        {pro ? (
+        {details ? (
           <div className="keys small muted">
             <kbd>B</kbd> long <kbd>S</kbd> short <kbd>Enter</kbd> send <kbd>Shift</kbd>+<kbd>X</kbd> close all
           </div>

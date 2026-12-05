@@ -1,3 +1,4 @@
+import { Fine, Info } from "./Info.tsx";
 import { type Limits, explorerTxUrl } from "@tilt/client";
 import { useState } from "react";
 import { clock, countdown, duration, lev, pctBps, short } from "../lib/format.ts";
@@ -35,7 +36,9 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card">
       <div className="card-head">
-        <h2>My mandate</h2>
+        <h2>
+          My mandate <Info>The program signs for this demo account. Your wallet can request changes within its mandate.</Info>
+        </h2>
         <span className={`state ${locked ? "bad" : "good"}`}>{locked ? "Locked" : "Open"}</span>
       </div>
 
@@ -77,7 +80,7 @@ export function MandateCard({ tilt }: { tilt: Tilt }) {
           (owner: the Tilt program)
         </dd>
       </dl>
-      <p className="fine">The program signs for this demo account. Your wallet can request changes within its mandate.</p>
+      <Fine>The program signs for this demo account. Your wallet can request changes within its mandate.</Fine>
 
       {pending ? (
         <div className="banner warn">

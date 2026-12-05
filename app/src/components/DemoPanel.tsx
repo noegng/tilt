@@ -1,3 +1,4 @@
+import { Fine, Info } from "./Info.tsx";
 import { useState } from "react";
 import { duration, price } from "../lib/format.ts";
 import { type Post, pickPost } from "../lib/posts.ts";
@@ -19,10 +20,16 @@ export function DemoPanel({ tilt }: { tilt: Tilt }) {
   return (
     <section className="card demo">
       <div className="card-head">
-        <h2>Demo network</h2>
-        <span className="muted small">
+        <h2>
+          Demo network{" "}
+          <Info>
+            Solana validator with the real Phoenix programs; 1 day = {duration(cfg.daySecs)}. These buttons move the oracle and the book, or
+            send the order Hugo “on tilt” would try from a terminal, straight to Phoenix. The posts are invented parodies, never real quotes.
+          </Info>
+        </h2>
+        <Fine as="div" className="muted small">
           Solana validator with the real Phoenix programs; 1 day = {duration(cfg.daySecs)}
-        </span>
+        </Fine>
       </div>
       <div className="demo-grid">
         {cfg.markets.map((m) => (
@@ -74,10 +81,10 @@ export function DemoPanel({ tilt }: { tilt: Tilt }) {
           New demo wallet
         </button>
       </div>
-      <p className="fine">
+      <Fine>
         These buttons exist only on the demo network: they move the oracle and the book, or send the order Hugo “on tilt” would try
         from a terminal, signed by his wallet, straight to Phoenix. The posts are invented parodies, never real quotes.
-      </p>
+      </Fine>
     </section>
   );
 }

@@ -2,6 +2,7 @@ import { StopReason, lockPriceUsd } from "@tilt/client";
 import { useCallback, useEffect, useState } from "react";
 import { AccountCard, Positions } from "./components/Account.tsx";
 import { DemoPanel } from "./components/DemoPanel.tsx";
+import { DetailsContext } from "./components/Info.tsx";
 import { Journal } from "./components/Journal.tsx";
 import { MandateCard } from "./components/MandateCard.tsx";
 import { Onboarding } from "./components/Onboarding.tsx";
@@ -15,8 +16,9 @@ import { WalletMenu } from "./components/WalletMenu.tsx";
 export function App() {
   const tilt = useTilt();
   const { health, wallet } = tilt;
-  const [pro, setPro] = useState(() => localStorage.getItem("tilt-pro") === "1");
-  useEffect(() => localStorage.setItem("tilt-pro", pro ? "1" : "0"), [pro]);
+  // Sober by default; "Details" puts the explanations back inline (otherwise they sit in ⓘ bubbles).
+  const [details, setDetails] = useState(() => localStorage.getItem("tilt-details") === "1");
+  useEffect(() => localStorage.setItem("tilt-details", details ? "1" : "0"), [details]);
   const hasMandate = !!(tilt.loaded && tilt.snap?.mandate);
   // Signing happens at the bottom of the intro; the app starts at the top.
   useEffect(() => {
@@ -61,7 +63,8 @@ export function App() {
   const keeperFresh = health?.lastKeeper ? Date.now() - health.lastKeeper.at < 120_000 : health?.seeded;
 
   return (
-    <div className={`app ${tilt.loaded && tilt.snap?.mandate ? "" : "is-intro"} ${pro ? "pro" : ""}`}>
+    <DetailsContext.Provider value={details}>
+    <div className={`app ${tilt.loaded && tilt.snap?.mandate ? "" : "is-intro"} ${details ? "" : "sober"}`}>
       <header className="top wrap">
         <div className="brand">
           <span className="mark" aria-hidden="true" />
@@ -77,12 +80,12 @@ export function App() {
           <WalletMenu tilt={tilt} />
           {tilt.snap?.mandate ? (
             <button
-              className={`pro-toggle ${pro ? "on" : ""}`}
-              aria-pressed={pro}
-              title="Pro mode: fewer words, keyboard shortcuts"
-              onClick={() => setPro((x) => !x)}
+              className={`pro-toggle ${details ? "on" : ""}`}
+              aria-pressed={details}
+              title="Show the explanations inline instead of in ⓘ bubbles"
+              onClick={() => setDetails((x) => !x)}
             >
-              Pro
+              Details
             </button>
           ) : null}
         </div>
@@ -162,7 +165,7 @@ export function App() {
               <DemoPanel tilt={tilt} />
             </div>
             <div className="col side-col">
-              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} draggedTp={draggedTp} pro={pro} />
+              <Ticket tilt={tilt} symbol={symbol} onProjected={onProjected} draggedStop={draggedStop} draggedTp={draggedTp} details={details} />
               <MandateCard tilt={tilt} />
             </div>
           </main>
@@ -180,5 +183,6 @@ export function App() {
         </div>
       </footer>
     </div>
+    </DetailsContext.Provider>
   );
 }
