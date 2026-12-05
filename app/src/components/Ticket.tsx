@@ -1,5 +1,5 @@
 import { Fine, Info } from "./Info.tsx";
-import { Side, StopReason, atR, capAfterOrder, clampStop, clampTp, rMultiple, dayBudget, noiseRate, sizeFromRisk, suggestStop } from "@tilt/client";
+import { Side, StopReason, atR, capAfterOrder, clampStop, clampTp, rMultiple, dayBudget, leverageAfter, noiseRate, notionalForMultiple, observedCostRate, sizeFromRisk, suggestStop } from "@tilt/client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LimitBar } from "./LimitBar.tsx";
 import { lev, pctBps, pctSigned, price, qty, usd } from "../lib/format.ts";
@@ -8,6 +8,8 @@ import { api, type Candle } from "../lib/api.ts";
 import type { LiqMap as LiqMapData } from "@tilt/client";
 
 const MULTIPLES = [1, 3, 5, 10, 20];
+/** Crossing the book on the demo network before the first simulation tells us better (≈ half the fixture spread). */
+const DEFAULT_SPREAD_COST = 0.003;
 /** risk per trade, as a share of equity */
 const RISK_PCTS = [0.5, 1, 2];
 /** take-profit targets, in R (the stop distance) */
@@ -112,7 +114,15 @@ export function Ticket({
   const existingRisk = pos && riskStop ? Math.abs(pos.size) * Math.abs(p - riskStop) : 0;
   const freeForOrder = Math.max(0, budget - (committed - ownCommitted) - existingRisk);
   const signedNow0 = pos ? Math.sign(pos.size) * pos.valueUsd : 0;
-  const maxNotional = Math.max(0, (m.active.maxLeverageX100 / 100) * equity - (s.notionalUsd - Math.abs(signedNow0)) - Math.abs(signedNow0));
+  // What the fill costs (fee + crossing the book), as a share of the notional. The program measures leverage after it:
+  // learned from its own simulated verdict, an estimate until then.
+  const [costRates, setCostRates] = useState<Record<string, number>>({});
+  const costRate =
+    costRates[symbol] ?? market.takerFeeMicro / 1e6 + (cfg.flightBuilder ? cfg.flightBuilder.feeBps / 10_000 : 0) + DEFAULT_SPREAD_COST;
+  const maxNotional = Math.max(
+    0,
+    notionalForMultiple({ multiple: m.active.maxLeverageX100 / 100, equityUsd: equity, costRate }) - (s.notionalUsd - Math.abs(signedNow0)) - Math.abs(signedNow0),
+  );
   const sized =
     riskMode && riskStop
       ? sizeFromRisk({
@@ -124,15 +134,15 @@ export function Ticket({
           maxNotionalUsd: maxNotional * 0.995,
         })
       : null;
-  const notional = riskMode ? (sized?.notionalUsd ?? 0) : Math.max(0, multiple * equity);
+  const notional = riskMode ? (sized?.notionalUsd ?? 0) : notionalForMultiple({ multiple, equityUsd: equity, costRate });
 
   // Projection with the program's rule: leverage = Σ |position value| / equity.
   const signedNow = pos ? Math.sign(pos.size) * pos.valueUsd : 0;
   const signedAfter = signedNow + (side === Side.Bid ? notional : -notional);
   const otherNotional = s.notionalUsd - Math.abs(signedNow);
   const notionalAfter = otherNotional + Math.abs(signedAfter);
-  const levAfter = equity > 0 ? (notionalAfter / equity) * 100 : 0;
   const increases = Math.abs(signedAfter) > Math.abs(signedNow);
+  const levAfter = equity > 0 ? leverageAfter({ notionalAfterUsd: notionalAfter, equityUsd: equity, orderNotionalUsd: increases ? notional : 0, costRate }) * 100 : 0;
   const fee = (notional * market.takerFeeMicro) / 1e6;
   const allowed = m.active.markets.includes(market.assetId);
   const locked =
@@ -178,6 +188,13 @@ export function Ticket({
   const q = fresh?.quote ?? null;
   const v = fresh?.verdict ?? null;
   const f = fresh?.funding ?? null;
+  // Read the real fill cost back from the program's simulation, so the next sizing lands inside the mandate.
+  useEffect(() => {
+    if (!v?.ok || v.reduced || !increases) return;
+    const c = observedCostRate({ notionalAfterUsd: notionalAfter, equityUsd: equity, orderNotionalUsd: notional, programLevX100: v.levX100 });
+    if (c !== null && Math.abs(c - costRate) > 0.0005) setCostRates((x) => ({ ...x, [symbol]: c }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [v]);
 
   const projected = v && v.ok ? (v.liquidationUsd ?? null) : null;
 

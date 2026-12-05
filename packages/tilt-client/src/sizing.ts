@@ -85,3 +85,27 @@ export function rMultiple(b: RBase, priceUsd: number): number {
   const long = b.stopUsd < b.entryUsd;
   return ((priceUsd - b.entryUsd) / r) * (long ? 1 : -1);
 }
+
+// ---- leverage after the fill ----
+// The program measures leverage = Σ|position value| / equity AFTER the fill, when the fee and the cost of
+// crossing the book are already gone. `costRate` = that loss as a fraction of the order's notional.
+
+/** Leverage (x, not x100) once the order is filled and its costs are paid. */
+export function leverageAfter(o: { notionalAfterUsd: number; equityUsd: number; orderNotionalUsd: number; costRate: number }): number {
+  const equityAfter = o.equityUsd - o.orderNotionalUsd * o.costRate;
+  return equityAfter > 0 ? o.notionalAfterUsd / equityAfter : Infinity;
+}
+
+/** Order notional so that `multiple` × equity holds after the fill: N = k·E / (1 + k·c), a hair under. */
+export function notionalForMultiple(o: { multiple: number; equityUsd: number; costRate: number }): number {
+  if (o.multiple <= 0 || o.equityUsd <= 0) return 0;
+  return ((o.multiple * o.equityUsd) / (1 + o.multiple * Math.max(0, o.costRate))) * 0.998;
+}
+
+/** The cost rate implied by the program's simulated leverage; null when the reading makes no sense. */
+export function observedCostRate(o: { notionalAfterUsd: number; equityUsd: number; orderNotionalUsd: number; programLevX100: number }): number | null {
+  if (o.programLevX100 <= 0 || o.orderNotionalUsd <= 0 || o.notionalAfterUsd <= 0) return null;
+  const equityAfter = o.notionalAfterUsd / (o.programLevX100 / 100);
+  const c = (o.equityUsd - equityAfter) / o.orderNotionalUsd;
+  return c >= 0 && c < 0.05 ? c : null;
+}
