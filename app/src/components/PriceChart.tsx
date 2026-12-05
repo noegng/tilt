@@ -47,6 +47,11 @@ export type ChartLevels = {
  * Hyperliquid), with your mandate drawn on the price axis and every other Phoenix
  * trader's liquidation stacked at the price where it happens.
  */
+/** A far level joins the scale only within this many focus spans of it (else the candles flatten into a line). */
+const FAR_SPANS = 0.25;
+/** One-minute candles shown when a market opens (the rest is a scroll away). */
+const DEFAULT_BARS = 45;
+
 export function PriceChart({
   symbol,
   live,
@@ -64,6 +69,9 @@ export function PriceChart({
   const lines = useRef<IPriceLine[]>([]);
   const last = useRef<Candle | null>(null);
   const extra = useRef<number[]>([]);
+  const optional = useRef<number[]>([]);
+  /** Optional levels the last autoscale kept on screen (the others are named in the legend). */
+  const visible = useRef<Set<number>>(new Set());
   const [liq, setLiq] = useState<LiqMapData | null>(null);
   const [, redraw] = useState(0);
   const [empty, setEmpty] = useState(false);
@@ -96,13 +104,21 @@ export function PriceChart({
       autoscaleInfoProvider: (base: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
         const r = base();
         if (!r) return r;
-        const xs = extra.current;
-        return {
-          priceRange: {
-            minValue: Math.min(r.priceRange.minValue, ...xs),
-            maxValue: Math.max(r.priceRange.maxValue, ...xs),
-          },
-        };
+        // Focus = the candles and the levels you trade on (stop, take-profit, the day's threshold).
+        let lo = Math.min(r.priceRange.minValue, ...extra.current);
+        let hi = Math.max(r.priceRange.maxValue, ...extra.current);
+        // A far level (a liquidation, mostly) joins only if it does not crush the focus; else it is named in the legend.
+        const span = Math.max(hi - lo, hi * 0.002);
+        const shown = new Set<number>();
+        for (const p of optional.current) {
+          if (p >= lo - FAR_SPANS * span && p <= hi + FAR_SPANS * span) shown.add(p);
+        }
+        for (const p of shown) {
+          lo = Math.min(lo, p);
+          hi = Math.max(hi, p);
+        }
+        visible.current = shown;
+        return { priceRange: { minValue: lo, maxValue: hi } };
       },
     });
     chart.current = c;
@@ -131,7 +147,12 @@ export function PriceChart({
       setEmpty(r.candles.length === 0);
       series.current.setData(r.candles.map((k) => ({ time: k.t as UTCTimestamp, open: k.o, high: k.h, low: k.l, close: k.c })));
       last.current = r.candles.at(-1) ?? null;
-      if (first) chart.current?.timeScale().scrollToRealTime();
+      // Open on the last 45 minutes: the vertical scale then follows the recent price, where a leveraged stop lives.
+      if (first) {
+        const n = r.candles.length;
+        if (n > DEFAULT_BARS) chart.current?.timeScale().setVisibleLogicalRange({ from: n - DEFAULT_BARS, to: n + 2 });
+        else chart.current?.timeScale().scrollToRealTime();
+      }
       redraw((x) => x + 1);
     };
     load(true);
@@ -193,14 +214,15 @@ export function PriceChart({
     add(mine, tok("--chart-liq"), "your liquidation", LineStyle.Solid);
     if (projected && (!mine || Math.abs(projected - mine) / projected > 0.001))
       add(projected, tok("--chart-liq"), "after this order", LineStyle.Dashed);
-    // The mandate's line always fits on screen; a liquidation only when it is near (else the candles flatten).
-    const near = (p: number | null) => !!p && p > 0 && live > 0 && Math.abs(p / live - 1) < 0.08;
-    extra.current = [lock, stop, plannedStop, near(tp) ? tp : null, near(plannedTp) ? plannedTp : null, ...(levels.limits ?? []).filter(near), near(mine) ? mine : null, near(projected) ? projected : null].filter((x): x is number => !!x && x > 0);
+    // The stop and the day's threshold always fit on screen; the rest only when it does not flatten the candles.
+    const pos = (xs: (number | null | undefined)[]) => xs.filter((x): x is number => !!x && x > 0);
+    extra.current = pos([lock, stop, plannedStop]);
+    optional.current = pos([tp, plannedTp, ...(levels.limits ?? []), mine, projected]);
     chart.current?.priceScale("right").applyOptions({ autoScale: true });
     redraw((x) => x + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mine, projected, lock, stop, plannedStop, tp, plannedTp, limitsKey, symbol]);
-  const far = (p: number | null) => (p && live > 0 && Math.abs(p / live - 1) >= 0.08 ? p : null);
+  const far = (p: number | null) => (p && p > 0 && !visible.current.has(p) ? p : null);
   const farMine = far(mine);
   const farProjected = far(projected);
 
