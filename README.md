@@ -19,6 +19,8 @@ The [authority test](programs/tilt/tests/invariants.rs) checks the returned erro
 
 </details>
 
+The repository build includes a read-only entry at `/?view=receipts`. It opens the recorded decisions directly and can be shared without asking a reviewer to initialize a wallet or connect to a validator.
+
 ## The one-minute judge path
 
 1. Compare the two recorded orders. On the same demo account, Phoenix filled the first and Tilt refused the second. The recorded example can be inspected while the validator is offline.
@@ -90,7 +92,7 @@ The whole judge path is also a script: `API_URL=https://tilt-umber.vercel.app/ap
 ## Status (honest)
 
 - **Public run recorded December 3:** the team recorded 30 passing E2E checks against the then-deployed demo. Subsequent local changes require a fresh public run.
-- **Tests:** 83 Rust tests (rules, stops and orders unit tests; invariant, stop, take-profit, cooling-off, limit-order and Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 64 TypeScript client tests (byte-for-byte contract with the Rust side, stop level, sizing, stats, wallet adapter), 31 service tests, and the end-to-end script (30 checks).
+- **Tests:** 83 Rust tests (rules, stops and orders unit tests; invariant, stop, take-profit, cooling-off, limit-order and Flight tests in LiteSVM with Phoenix's own test harness; 1 contract fixture), 65 TypeScript client tests (byte-for-byte contract with the Rust side, stop level, sizing, stats, wallet adapter), 33 service tests, and the end-to-end script (30 checks).
 - **Stops are Tilt's, not Phoenix's.** Phoenix has a stop-loss instruction, but its trigger instruction has no published builder and its test fixture uses a dedicated executor key; we could not make it fire on the demo network. Tilt keeps the stop in its own account and lets anyone trigger it. On the demo network a keeper in the ops service does it; on mainnet anyone could run one (no keeper is deployed).
 - **Not on mainnet.** The program is not deployed to mainnet and has not been audited. On mainnet a Flight builder must be onboarded by Phoenix, and the treasury key would be a real one (on the demo network the builder key is public and deterministic).
 - **Demo network specifics:** a Tilt "day" lasts 10 minutes (build feature `demo-clock`); the oracle follows the real market every 10 s (Hyperliquid's public mid prices, the venue of the study above), and the demo buttons shift it by a bounded factor (0.5x to 1.5x); if the feed is unreachable, prices freeze. Funding is 0. The demo network restarts from scratch if its validator restarts; the usage count is kept across restarts.
@@ -112,6 +114,8 @@ services/demonet/scripts/local-validator.sh /tmp/tilt-ledger      # validator wi
 (cd app && TILT_DEV_TARGET=http://127.0.0.1:8787 npx vite)         # app on :5173
 (cd services/demonet && node scripts/e2e.ts)                       # the judge path, scripted
 ```
+
+The local validator resumes an existing ledger by default. To try new program binaries without losing an existing demo, launch with a new ledger directory. Passing `--reset` after the directory explicitly discards that ledger’s state.
 
 ## Repository
 
