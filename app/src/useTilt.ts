@@ -611,11 +611,20 @@ export function useTilt() {
       });
     });
 
-  const movePrice = (symbol: string, pct: number) =>
-    run(`price-${symbol}`, async () => {
+  /** Demo control; `why` is the (parody) post shown as the reason. Resolves to the new price, or null on failure. */
+  const movePrice = async (symbol: string, pct: number, why?: string) => {
+    let moved: number | null = null;
+    await run(`price-${symbol}`, async () => {
       const r = await api.price(symbol, pct);
-      log({ kind: "info", title: `${symbol} price ${pct > 0 ? "+" : ""}${pct}%`, detail: `New price: ${usd(r.priceUsd)} (demo network oracle and book).` });
+      moved = r.priceUsd;
+      log({
+        kind: "info",
+        title: `${symbol} price ${pct > 0 ? "+" : ""}${pct}%`,
+        detail: `${why ? `${why} ` : ""}New price: ${usd(r.priceUsd)} (demo network oracle and book).`,
+      });
     });
+    return moved as number | null;
+  };
 
   const bypass = (symbol: string, notionalUsd: number) =>
     run("bypass", async () => {
