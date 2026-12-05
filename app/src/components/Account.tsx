@@ -7,6 +7,13 @@ import { STOP_REASON_TEXT, type Tilt } from "../useTilt.ts";
 export function AccountCard({ tilt }: { tilt: Tilt }) {
   const s = tilt.snap!;
   const [amount, setAmount] = useState(500);
+  // Today's P&L = what the mandate measures: equity against the day's base (deposits and withdrawals excluded).
+  const m = s.mandate;
+  const today = tilt.cfg ? Math.floor(tilt.now / tilt.cfg.daySecs) : -1;
+  const base = m ? (m.dayIndex === today ? Number(m.dayStartEquity + m.dayNetFlows) / 1e6 : s.equityUsd) : null;
+  const dayPnl = base !== null ? s.equityUsd - base : null;
+  const dayPct = base && dayPnl !== null ? (dayPnl / base) * 100 : null;
+  const tone = (x: number) => (x < -0.005 ? "bad" : x > 0.005 ? "good" : "");
   return (
     <section className="card">
       <div className="card-head">
@@ -24,10 +31,28 @@ export function AccountCard({ tilt }: { tilt: Tilt }) {
           <span className="muted">Equity</span>
           <strong className="num">{usd(s.equityUsd, Math.abs(s.equityUsd) >= 100 ? 0 : 2)}</strong>
         </div>
-        <div>
-          <span className="muted">Unrealized PnL</span>
-          <strong className={`num ${s.pnlUsd < 0 ? "bad" : s.pnlUsd > 0 ? "good" : ""}`}>{usd(s.pnlUsd, Math.abs(s.pnlUsd) >= 100 ? 0 : 2)}</strong>
-        </div>
+        {dayPnl !== null ? (
+          <div>
+            <span className="muted">
+              P&amp;L today{" "}
+              <Info label="How today's P&L is counted">
+                Equity now against the start of the Tilt day, deposits and withdrawals excluded: closed trades with their fees and
+                spread, plus open positions. It is what your daily loss limit measures. The journal’s “Realized” counts closed trades
+                over every day.
+              </Info>
+            </span>
+            <strong className={`num ${tone(dayPnl)}`}>
+              {usd(dayPnl, Math.abs(dayPnl) >= 100 ? 0 : 2)}
+              {dayPct !== null ? <span className="muted small"> {dayPct > 0 ? "+" : ""}{dayPct.toFixed(2)}%</span> : null}
+            </strong>
+            <span className={`small ${tone(s.pnlUsd)}`}>open: {usd(s.pnlUsd)}</span>
+          </div>
+        ) : (
+          <div>
+            <span className="muted">Unrealized PnL</span>
+            <strong className={`num ${tone(s.pnlUsd)}`}>{usd(s.pnlUsd, Math.abs(s.pnlUsd) >= 100 ? 0 : 2)}</strong>
+          </div>
+        )}
         <div>
           <span className="muted">Exposure</span>
           <strong className="num">{usd(s.notionalUsd, 0)}</strong>
