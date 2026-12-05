@@ -10,6 +10,8 @@ import type { LiqMap as LiqMapData } from "@tilt/client";
 const MULTIPLES = [1, 3, 5, 10, 20];
 /** Crossing the book on the demo network before the first simulation tells us better (≈ half the fixture spread). */
 const DEFAULT_SPREAD_COST = 0.003;
+/** Smallest stop distance worth sending (0.1 %): closer, the stop fires on the spread. */
+const MIN_STOP_ROOM = 0.001;
 /** risk per trade, as a share of equity */
 const RISK_PCTS = [0.5, 1, 2];
 /** take-profit targets, in R (the stop distance) */
@@ -207,10 +209,18 @@ export function Ticket({
   const sizeAfter = p > 0 ? sizeNow + (side === Side.Bid ? 1 : -1) * (notional / p) : 0;
   const longAfter = sizeAfter > 0;
   const opensOrAdds = increases && Math.abs(sizeAfter) > 1e-9;
-  const costs = fee + (q?.slippageBps ? (notional * q.slippageBps) / 10_000 : 0) + (cfg.flightBuilder ? (notional * cfg.flightBuilder.feeBps) / 10_000 : 0);
+  const costs = Math.max(
+    fee + (q?.slippageBps ? (notional * q.slippageBps) / 10_000 : 0) + (cfg.flightBuilder ? (notional * cfg.flightBuilder.feeBps) / 10_000 : 0),
+    notional * costRate,
+  );
   const capRaw = capAfterOrder({ baseUsd: base, equityAfterUsd: equity - costs, maxDailyLossBps: m.active.maxDailyLossBps, sizeAfter, markUsd: p });
   // A hair inside our estimate, so the program's own cap (computed after the fill) accepts it.
   const cap = capRaw === null ? null : capRaw * (longAfter ? 1.0015 : 0.9985);
+  // At this size the day's limit sits at (or past) the price: any stop would fire on entry.
+  // (An order the program refuses anyway stays sendable: that refusal on-chain is the demo.)
+  const noRoom =
+    autoStop && opensOrAdds && p > 0 && cap !== null && (longAfter ? cap >= p * (1 - MIN_STOP_ROOM) : cap <= p * (1 + MIN_STOP_ROOM)) &&
+    warnings.length === 0 && !(v && !v.ok);
   const suggestion =
     opensOrAdds && p > 0
       ? suggestStop({ long: longAfter, markUsd: p, candles, liquidations: liqPoints, capUsd: cap })
@@ -318,7 +328,7 @@ export function Ticket({
       : tilt.actions.order(symbol, side, notional, label, opensOrAdds ? plan : null);
   const sendRef = useRef(send);
   sendRef.current = send;
-  const canSend = !tilt.busy && p > 0 && equity > 0 && notional > 0 && !(coolingUntil && !isLimit);
+  const canSend = !tilt.busy && p > 0 && equity > 0 && notional > 0 && !(coolingUntil && !isLimit) && !noRoom;
   const canSendRef = useRef(canSend);
   canSendRef.current = canSend;
   useEffect(() => {
@@ -765,6 +775,12 @@ export function Ticket({
           ) : null}
         </div>
 
+        {noRoom ? (
+          <div className="banner warn small">
+            At this size, your {pctBps(m.active.maxDailyLossBps)} daily limit leaves no room for a stop once the entry costs are paid. Pick a smaller
+            size, or size by risk.
+          </div>
+        ) : null}
         <button
           className={`primary big ${side === Side.Bid ? "long" : "short"}`}
           disabled={!canSend}
