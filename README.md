@@ -2,7 +2,7 @@
 
 An adult Phoenix user wants a decision made while calm to hold during a stressful session. With Tilt, the owner chooses limits in advance and assigns one account to a Solana program. Switching interfaces preserves the rule on that account. Other accounts remain independent.
 
-[Inspect the three recorded decisions](https://tilt-umber.vercel.app/?view=receipts) · [Watch the 24-second walkthrough](app/public/tilt-walkthrough.mp4) · [Open the fake-funds simulator](https://tilt-umber.vercel.app/)
+[Inspect the three recorded decisions](https://tilt-umber.vercel.app/?view=receipts) · [Watch the demo](https://youtu.be/Yl8b0V7vSUg) · [Open the fake-funds simulator](https://tilt-umber.vercel.app/)
 
 ## What the judge can verify
 
