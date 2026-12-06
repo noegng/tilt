@@ -12,7 +12,7 @@ An adult Phoenix user wants a decision made while calm to hold during a stressfu
 | A second order projected at 7.8× | Tilt refused it with code 6001. |
 | A request signed by the wallet and sent directly to Phoenix | Phoenix rejected the request because the wallet lacked authority on this account. |
 
-All three receipts come from one local SOL-PERP integration run with the Phoenix binaries in LiteSVM. The read-only view works after the front loads, independently of the validator. The video records that view. In the live simulator the transaction journal shows each new result. [Receipt generator](programs/tilt/tests/contract_fixtures.rs) · [Generated logs and account address](fixtures/tilt-contract.json)
+All three receipts come from one local SOL-PERP integration run with the Phoenix binaries in LiteSVM. The read-only view works after the front loads, independently of the validator. The video records that view. In the live simulator the transaction journal shows each new result. When you open a transaction from the journal, Solana Explorer asks you to confirm the demo RPC before displaying the transaction. [Receipt generator](programs/tilt/tests/contract_fixtures.rs) · [Generated logs and account address](fixtures/tilt-contract.json)
 
 During the hackathon we built the mandate and its atomic checks, the client, the simulator and the demo operator. Phoenix Rise supplied the protocol, reference examples and test harness. The prior-work declaration below lists the preparation spikes.
 
